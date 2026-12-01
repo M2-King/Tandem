@@ -45,7 +45,8 @@ function onServer(command, input) {
 // Drops the user's SSH connections on the server, as a network change or
 // sleep would (root locally; sudo on CI).
 function dropConnections() {
-  const pattern = `sshd: ${E.SSH_USER}`;
+  // OpenSSH 9.8 and newer (recent macOS) name them sshd-session: user@…
+  const pattern = `sshd(-session)?: ${E.SSH_USER}`;
   const argv = process.getuid?.() === 0 ? ['pkill', '-f', pattern] : ['sudo', '-n', 'pkill', '-f', pattern];
   try {
     execFileSync(argv[0], argv.slice(1));

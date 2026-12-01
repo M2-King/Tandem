@@ -86,7 +86,8 @@ const check = (ok, msg) => {
   await page.locator('.run-control .split-main').click();
   await page.waitForFunction(() => /tick 2\b/.test(document.querySelector('.output-lines')?.innerText || ''), null, { timeout: 60000 });
   try {
-    execFileSync('sudo', ['-n', 'pkill', '-f', `sshd: ${user}`]); // every SSH connection of that user, on the server
+    // Every SSH connection of that user, on the server (OpenSSH 9.8 and newer: sshd-session: user@…).
+    execFileSync('sudo', ['-n', 'pkill', '-f', `sshd(-session)?: ${user}`]);
   } catch {
     // pkill: 1 when nothing matched
   }
