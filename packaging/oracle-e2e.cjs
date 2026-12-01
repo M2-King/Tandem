@@ -32,7 +32,9 @@ async function launch(userData, project) {
 }
 
 // Staging builds open on sign-in / the projects page; this computer's project is at #/device.
+// A wide window, so the Database panel isn't folded away on a small CI screen.
 async function deviceProject(win) {
+  await win.setViewportSize({ width: 1280, height: 800 });
   await win.locator('.runtime-status, #signin-username, .shared-page').first().waitFor({ timeout: 120000 });
   if (!(await win.locator('.runtime-status').count())) await win.evaluate(() => { window.location.hash = '#/device'; });
   await win.locator('.runtime-status').first().waitFor({ timeout: 120000 });
@@ -49,7 +51,6 @@ async function deviceProject(win) {
   let app = await launch(userData, project);
   let win = await app.firstWindow();
   try {
-    await win.setViewportSize?.({ width: 1280, height: 800 });
     await deviceProject(win);
     await checkOracle(win, {
       mock,
