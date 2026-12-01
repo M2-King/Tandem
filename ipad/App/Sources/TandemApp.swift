@@ -20,6 +20,22 @@ struct TandemApp: App {
                         if type == "connect" { host.showConnect() } else { host.disconnect() }
                     }
                     .ignoresSafeArea()
+                    if let text = host.reconnecting {
+                        // The connection to the server dropped: restored by itself, the page waits.
+                        VStack {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text(text).font(.callout)
+                                Button("Back to this iPad") { host.disconnect(stop: false) }
+                                    .font(.callout.weight(.semibold))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(.top, 12)
+                            Spacer()
+                        }
+                    }
                 } else if let error = host.error {
                     VStack(spacing: 12) {
                         Text("Tandem couldn't start").font(.headline)
@@ -41,7 +57,11 @@ struct TandemApp: App {
             }
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { host.ensureRunning() }
+            if phase == .active {
+                host.ensureRunning()
+                // Back from the background: iPadOS may have closed the connection meanwhile.
+                Task { await host.checkRemote() }
+            }
         }
     }
 }
@@ -53,8 +73,11 @@ final class AppHost: ObservableObject {
     @Published var reloadToken = 0
     @Published var connect: ConnectModel?
     @Published var lostMessage: String?
+    @Published var reconnecting: String? // the connection to the server dropped and is being restored
     private var server: LocalServer?
     private var session: SSHSession? // a project on an SSH server, while connected
+    private var reconnectTask: Task<Void, Never>?
+    private var heartbeat: Task<Void, Never>?
     var origin: String { url.map { "\($0.scheme!)://\($0.host!):\($0.port!)" } ?? "" }
 
     init() {
@@ -104,24 +127,125 @@ final class AppHost: ObservableObject {
 
     private func connected(_ new: SSHSession) {
         session?.close()
+        cancelReconnect()
         session = new
         server?.remote = new
-        new.onLost = { [weak self] in
-            Task { @MainActor in
-                guard let self, self.session === new else { return }
-                self.lostMessage = "The connection to \(new.server.label) closed. Tandem is back on this iPad's projects; connect again from ⋯ when the server is reachable."
-                self.disconnect()
-            }
-        }
+        watch(new)
         connect = nil
         reloadToken += 1
     }
 
-    func disconnect() {
+    // MARK: staying connected
+    //
+    // iPadOS suspends the app soon after it goes to the background, and its
+    // connections with it; networks change. A dropped connection is restored
+    // by itself: Tandem on the server waits for the app (lite.py keeps the
+    // terminal and run going, and their output), so usually it's the same one
+    // and the page carries on, its terminal and run attached again. The
+    // connection is checked when the app comes back and every 30 s.
+
+    private func watch(_ watched: SSHSession) {
+        watched.onLost = { [weak self] in
+            Task { @MainActor in self?.lost(watched) }
+        }
+        heartbeat?.cancel()
+        heartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                await self?.checkRemote()
+            }
+        }
+    }
+
+    func checkRemote() async {
+        guard let session, reconnectTask == nil else { return }
+        if await session.ping() { return }
+        guard self.session === session, reconnectTask == nil else { return }
+        reconnect(session)
+    }
+
+    private func lost(_ old: SSHSession) {
+        guard session === old else { return }
+        reconnect(old)
+    }
+
+    private func reconnect(_ old: SSHSession) {
+        guard reconnectTask == nil else { return }
+        guard let auth = old.auth else { return giveUp(old) }
+        reconnecting = "Reconnecting to \(old.server.label)…"
+        Self.testLog("connection lost; reconnecting")
+        reconnectTask = Task { [weak self] in
+            let delays: [Double] = [1, 2, 5, 10, 20, 30]
+            let started = Date()
+            var attempt = 0
+            while Date().timeIntervalSince(started) < 600 {
+                try? await Task.sleep(nanoseconds: UInt64(delays[min(attempt, delays.count - 1)] * 1_000_000_000))
+                attempt += 1
+                guard let self, !Task.isCancelled, self.session === old else { return }
+                do {
+                    // The same server: its host key must be the one seen before (nobody is asked).
+                    let next = try await SSHSession.connect(
+                        server: old.server, auth: auth, known: KnownHosts(),
+                        confirm: { _ in false }, progress: { _ in }
+                    )
+                    guard self.session === old, !Task.isCancelled else {
+                        next.close()
+                        return
+                    }
+                    self.resume(old, with: next)
+                    return
+                } catch let failure as SSHFailure where failure.final {
+                    break
+                } catch {
+                    continue
+                }
+            }
+            guard let self, self.session === old else { return }
+            self.reconnectTask = nil
+            self.giveUp(old)
+        }
+    }
+
+    private func resume(_ old: SSHSession, with next: SSHSession) {
+        reconnectTask = nil
+        reconnecting = nil
+        let same = next.remotePort == old.remotePort && next.token == old.token
+        Self.testLog("reconnected (\(same ? "the same" : "a new") Tandem on the server)")
+        old.close()
+        session = next
+        server?.remote = next
+        watch(next)
+        if !same { reloadToken += 1 } // a new Tandem there: the page starts again
+    }
+
+    private func giveUp(_ old: SSHSession) {
+        reconnecting = nil
+        lostMessage = "The connection to \(old.server.label) closed and couldn't be restored. Tandem is back on this iPad's projects; connect again from ⋯ when the server is reachable."
+        disconnect(stop: false)
+    }
+
+    private func cancelReconnect() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnecting = nil
+    }
+
+    // stop: Tandem on the server stops too (it would otherwise wait for the app to come back).
+    func disconnect(stop: Bool = true) {
+        cancelReconnect()
+        heartbeat?.cancel()
+        heartbeat = nil
         guard let session else { return }
         server?.remote = nil
-        session.close()
         self.session = nil
+        if stop {
+            Task {
+                await session.stopServer()
+                session.close()
+            }
+        } else {
+            session.close()
+        }
         reloadToken += 1
     }
 

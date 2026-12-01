@@ -17,6 +17,11 @@ what it offers:
 Notebooks, Step through and Debug, environments and packages, and code
 completion need Tandem's full runtime on the server; they say so here.
 
+It outlives a dropped connection: a window that comes back (after an iPad
+was put away or a network changed) attaches to the same terminals and run
+and gets the output it missed (term.attach, run.attach), and the app finds
+this server again (its port and token in sessions/ next to this file).
+
 Security is the runtime's: it listens on the server's 127.0.0.1 only, every
 request must name 127.0.0.1:<port> as its host, and the API and WebSocket
 need the random token printed at start (the app reads it over SSH) and, from
@@ -26,9 +31,11 @@ connection that started it).
 
 import base64
 import codecs
+import collections
 import fcntl
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import platform
@@ -50,7 +57,14 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-VERSION = "light-1"
+VERSION = "light-2"
+# After the SSH connection that started it closes (an iPad put away, a
+# network that changed), it carries on for the app to come back: terminals and
+# a run go on, their output is kept. It stops when no window has been
+# connected for this long and no program is running, or when the app
+# disconnects on purpose (POST /api/session/stop).
+LINGER = float(os.environ.get("TANDEM_LITE_LINGER", "1800"))
+REPLAY_CHARS = 1000000  # output kept per stream, for a window that comes back
 FULL = "connect again with “Also install notebooks and the debugger” ticked."
 
 
@@ -244,6 +258,44 @@ def environment_dir(python):
     return None
 
 
+# ---------------------------------------------------------------- output kept
+
+class Replay:
+    """Output kept for a window that comes back: each stream's text with its
+    running length (the page keeps the length it has seen, and asks for what
+    came after). Callers hold .lock while adding, reading and switching the
+    window the output goes to, so nothing is sent twice or missed."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.total = {}
+        self.chunks = {}
+        self.kept = {}
+
+    def add(self, stream, text):
+        end = self.total.get(stream, 0) + len(text)
+        self.total[stream] = end
+        chunks = self.chunks.setdefault(stream, collections.deque())
+        chunks.append((end, text))
+        self.kept[stream] = self.kept.get(stream, 0) + len(text)
+        while self.kept[stream] > REPLAY_CHARS and len(chunks) > 1:
+            self.kept[stream] -= len(chunks.popleft()[1])
+        return end
+
+    def since(self, stream, offset):
+        """(text after offset, whether some of it is no longer kept, end)."""
+        end = self.total.get(stream, 0)
+        if offset >= end:
+            return "", False, end
+        parts = []
+        for chunk_end, text in self.chunks.get(stream, ()):
+            if chunk_end <= offset:
+                continue
+            begin = chunk_end - len(text)
+            parts.append(text[offset - begin:] if begin < offset else text)
+        return "".join(parts), offset < end - self.kept.get(stream, 0), end
+
+
 # ---------------------------------------------------------------- Terminal
 # As runtime/tandem_runtime/terminals.py (POSIX).
 
@@ -305,7 +357,12 @@ def shell_command(python, env, scratch):
 
 class Terminal:
     def __init__(self, term_id, argv, cwd, env, cols, rows, send, on_end):
-        self.id, self.send, self.on_end = term_id, send, on_end
+        self.id, self.on_end = term_id, on_end
+        self.owner = send  # the window it shows in; None while that's away
+        self.detached_at = None
+        self.replay = Replay()
+        self.exit_code = None
+        self.ended = False
         self.master, slave = pty.openpty()
         self.resize(cols, rows)
         self.proc = subprocess.Popen(argv, stdin=slave, stdout=slave, stderr=slave, cwd=cwd, env=env,
@@ -325,7 +382,10 @@ class Terminal:
                 break
             text = decoder.decode(data)
             if text:
-                self.send({"type": "term.output", "id": self.id, "data": text})
+                with self.replay.lock:
+                    end = self.replay.add("out", text)
+                    if self.owner:
+                        self.owner({"type": "term.output", "id": self.id, "data": text, "end": end})
         self.closed = True
         try:
             os.close(self.master)
@@ -335,8 +395,29 @@ class Terminal:
             code = self.proc.wait(timeout=1)
         except subprocess.TimeoutExpired:
             code = None
-        self.on_end(self)
-        self.send({"type": "term.exit", "id": self.id, "code": code})
+        with self.replay.lock:
+            self.ended, self.exit_code = True, code
+            owner = self.owner
+            if owner:
+                owner({"type": "term.exit", "id": self.id, "code": code})
+        self.on_end(self, bool(owner))
+
+    def attach(self, send, since, cols, rows):
+        """A window that came back: what it missed, then the rest as it comes."""
+        with self.replay.lock:
+            text, reset, end = self.replay.since("out", since)
+            # reset: some of it is no longer kept; the window starts over (ESC c) with what is.
+            send({"type": "term.attached", "id": self.id, "data": ("\x1bc" + text) if reset else text,
+                  "reset": reset, "end": end})
+            if self.ended:
+                send({"type": "term.exit", "id": self.id, "code": self.exit_code})
+            self.owner, self.detached_at = send, None
+        self.resize(cols, rows)
+
+    def detach(self, send):
+        with self.replay.lock:
+            if self.owner is send:
+                self.owner, self.detached_at = None, time.monotonic()
 
     def write(self, text):
         if not self.closed:
@@ -394,7 +475,10 @@ def parse_error(stderr, root):
 
 class Run:
     def __init__(self, run_id, path, python, script, root, send, on_end):
-        self.id, self.path, self.send, self.on_end, self.root = run_id, path, send, on_end, root
+        self.id, self.path, self.on_end, self.root = run_id, path, on_end, root
+        self.owner = send  # the window it shows in; None while that's away
+        self.replay = Replay()
+        self.exit_event = None
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
         env.pop("PYTHONHOME", None)
         self.proc = subprocess.Popen([str(python), "-u", str(script)], cwd=str(root), env=env,
@@ -437,7 +521,10 @@ class Run:
                     text = "\n… {:,} characters of output skipped (the program prints faster than it can be shown) …\n".format(skipped) + text
                     skipped = 0
                 if text:
-                    self.send({"type": "run.output", "id": self.id, "stream": kind, "text": text})
+                    with self.replay.lock:
+                        end = self.replay.add(kind, text)
+                        if self.owner:
+                            self.owner({"type": "run.output", "id": self.id, "stream": kind, "text": text, "end": end})
             if not chunk:
                 break
 
@@ -448,8 +535,30 @@ class Run:
         status = "stopped" if self.stopping else ("success" if code == 0 else "error")
         error = parse_error(self.stderr_tail, self.root) if status == "error" else None
         self.on_end(self)
-        self.send({"type": "run.exit", "id": self.id, "status": status, "exit_code": code,
-                   "duration_ms": int((time.monotonic() - self.started) * 1000), "error": error})
+        with self.replay.lock:
+            self.exit_event = {"type": "run.exit", "id": self.id, "status": status, "exit_code": code,
+                               "duration_ms": int((time.monotonic() - self.started) * 1000), "error": error}
+            if self.owner:
+                self.owner(self.exit_event)
+
+    def attach(self, send, since):
+        """A window that came back: the output it missed, and the end if it came."""
+        with self.replay.lock:
+            for stream in ("out", "err"):
+                text, missing, end = self.replay.since(stream, int((since or {}).get(stream) or 0))
+                if missing:
+                    send({"type": "run.output", "id": self.id, "stream": "err", "end": self.replay.total.get("err", 0),
+                          "text": "\n\u2026 earlier output wasn't kept \u2026\n"})
+                if text:
+                    send({"type": "run.output", "id": self.id, "stream": stream, "text": text, "end": end})
+            if self.exit_event:
+                send(self.exit_event)
+            self.owner = send
+
+    def detach(self, send):
+        with self.replay.lock:
+            if self.owner is send:
+                self.owner = None
 
     def stop(self, force=False):
         if self.proc.poll() is not None:
@@ -494,6 +603,68 @@ class App:
         self.lock = threading.Lock()
         self.terminals = {}
         self.run = None
+        self.finished = collections.OrderedDict()  # runs that ended, for a window that comes back
+        self.clients = 0  # windows connected (WebSockets)
+        self.alone = False  # the SSH connection that started it has closed
+        self.state_file = None
+        self.stopping = False
+
+    def find_run(self, run_id):
+        run = self.run
+        return run if run is not None and run.id == run_id else self.finished.get(run_id)
+
+    def run_ended(self, run):
+        with self.lock:
+            if self.run is run:
+                self.run = None
+            self.finished[run.id] = run
+            while len(self.finished) > 5:
+                self.finished.popitem(last=False)
+
+    def term_ended(self, term, seen):
+        # One that ended while its window was away stays, to say so when it comes back.
+        if seen:
+            with self.lock:
+                if self.terminals.get(term.id) is term:
+                    self.terminals.pop(term.id, None)
+
+    def shutdown(self):
+        """Stop everything and exit (the app disconnected, or nobody came back)."""
+        if self.stopping:
+            return
+        self.stopping = True
+        self.stop_all()
+        try:
+            if self.state_file and json.loads(self.state_file.read_text()).get("pid") == os.getpid():
+                self.state_file.unlink()
+        except (OSError, ValueError):
+            pass
+
+        def leave():
+            time.sleep(0.5)
+            os._exit(0)
+        threading.Thread(target=leave, daemon=True).start()
+
+    def watch(self):
+        """Every few seconds: let go of terminals nobody came back for, and stop
+        once alone with no window and no program running for LINGER seconds."""
+        idle_since = None
+        while not self.stopping:
+            time.sleep(2)
+            now = time.monotonic()
+            with self.lock:
+                stale = [t for t in self.terminals.values() if t.owner is None and t.detached_at and now - t.detached_at > LINGER]
+                for t in stale:
+                    self.terminals.pop(t.id, None)
+                busy = self.clients > 0 or self.run is not None
+            for t in stale:
+                t.kill()
+            if not self.alone or busy:
+                idle_since = None
+            elif idle_since is None:
+                idle_since = now
+            elif now - idle_since > LINGER:
+                self.shutdown()
 
     def hosts(self):
         return {"127.0.0.1:{}".format(self.port), "localhost:{}".format(self.port)}
@@ -506,7 +677,7 @@ class App:
         info = describe(python) if python else {"ok": False, "error": "No Python interpreter found."}
         info["source"] = source
         return {
-            "runtime": {"version": VERSION, "platform": platform.system(), "light": True},
+            "runtime": {"version": VERSION, "platform": platform.system(), "light": True, "resume": True},
             "project": {"root": str(self.files.root), "name": self.files.root.name},
             "python": info,
             "busy": self.run.path if self.run else None,
@@ -594,6 +765,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.websocket()
             if path == "/api/status" and method == "GET":
                 return self.reply(200, self.app.status())
+            if path == "/api/session" and method == "GET":  # is this server here? (cheap)
+                return self.reply(200, {"ok": True, "pid": os.getpid(), "version": VERSION})
+            if path == "/api/session/stop" and method == "POST":  # the app disconnects on purpose
+                self.body()
+                self.reply(200, {"ok": True})
+                self.app.shutdown()
+                return None
             if path == "/api/files" and method == "GET":
                 return self.reply(200, {"files": files.list()})
             if path == "/api/file":
@@ -658,8 +836,10 @@ class Handler(BaseHTTPRequestHandler):
         sock = self.connection
         send_lock = threading.Lock()
         open_ = [True]
-        mine_terms, mine_runs = set(), set()
+        mine_runs = set()
         app = self.app
+        with app.lock:
+            app.clients += 1
 
         def send_frame(opcode, payload):
             header = bytes([0x80 | opcode])
@@ -716,22 +896,18 @@ class Handler(BaseHTTPRequestHandler):
                 if b1 & 0x80:
                     return kind, b"".join(parts)
 
-        def term_ended(term):
-            with app.lock:
-                if app.terminals.get(term.id) is term:
-                    app.terminals.pop(term.id, None)
-
-        def run_ended(run):
-            with app.lock:
-                if app.run is run:
-                    app.run = None
-
         def on_message(message):
             kind, mid = message.get("type"), str(message.get("id"))
             if kind == "term.start":
                 with app.lock:
                     if mid in app.terminals:
                         return send({"type": "term.rejected", "id": mid, "message": "That terminal is already open."})
+                    if len(app.terminals) >= MAX_TERMINALS:
+                        # Make room: the oldest one whose window went away.
+                        away = sorted((t for t in app.terminals.values() if t.owner is None), key=lambda t: t.detached_at or 0)
+                        if away:
+                            app.terminals.pop(away[0].id, None)
+                            away[0].kill()
                     if len(app.terminals) >= MAX_TERMINALS:
                         return send({"type": "term.rejected", "id": mid,
                                      "message": "At most {} terminals can be open.".format(MAX_TERMINALS)})
@@ -742,14 +918,25 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     term = Terminal(mid, argv, str(app.files.root), env, message.get("cols") or 80,
                                     message.get("rows") or 24, send,
-                                    lambda t: (term_ended(t), shutil.rmtree(str(scratch), ignore_errors=True)))
+                                    lambda t, seen: (app.term_ended(t, seen), shutil.rmtree(str(scratch), ignore_errors=True)))
                 except Exception as exc:
                     shutil.rmtree(str(scratch), ignore_errors=True)
                     return send({"type": "term.rejected", "id": mid, "message": "The terminal didn't start: {}".format(exc)})
                 with app.lock:
                     app.terminals[mid] = term
-                mine_terms.add(mid)
                 send({"type": "term.started", "id": mid, "cwd": str(app.files.root), "env": env_name, "shell": argv[0]})
+            elif kind == "term.attach":
+                term = app.terminals.get(mid)
+                if term is None:
+                    return send({"type": "term.rejected", "id": mid, "message": "That terminal ended while the connection was away."})
+                try:
+                    since = int(message.get("since") or 0)
+                except (TypeError, ValueError):
+                    since = 0
+                term.attach(send, since, message.get("cols") or 80, message.get("rows") or 24)
+                if term.ended:
+                    with app.lock:
+                        app.terminals.pop(mid, None)
             elif kind in ("term.input", "term.resize", "term.kill"):
                 term = app.terminals.get(mid)
                 if term is None:
@@ -781,13 +968,20 @@ class Handler(BaseHTTPRequestHandler):
                     if app.run is not None:
                         return send({"type": "run.rejected", "id": mid, "message": "{} is still running. Stop it first.".format(app.run.path)})
                     try:
-                        app.run = Run(mid, rel, python, script, app.files.root, send, run_ended)
+                        app.run = Run(mid, rel, python, script, app.files.root, send, app.run_ended)
                     except OSError as exc:
                         return send({"type": "run.rejected", "id": mid, "message": "Couldn't start {}: {}".format(python, exc)})
                     mine_runs.add(mid)
                     send({"type": "run.started", "id": mid, "path": rel, "mode": "run", "python": str(python),
                           "cwd": str(app.files.root)})
                     app.run.start()
+            elif kind == "run.attach":
+                run = app.find_run(mid)
+                if run is None:
+                    return send({"type": "run.lost", "id": mid, "message": "Tandem on the server doesn't know that run any more."})
+                mine_runs.add(mid)
+                since = message.get("since") if isinstance(message.get("since"), dict) else {}
+                run.attach(send, since)
             elif kind in ("run.stop", "run.input", "run.input-end"):
                 run = app.run
                 if run is None or run.id != mid or mid not in mine_runs:
@@ -803,6 +997,9 @@ class Handler(BaseHTTPRequestHandler):
             elif kind == "job.start":
                 send({"type": "job.rejected", "id": mid, "message": needs_full("Environments and packages")})
 
+        # Tells the page this server keeps terminals and runs for it when the
+        # connection drops (the full runtime doesn't).
+        send({"type": "hello", "resume": True, "version": VERSION})
         try:
             while True:
                 opcode, payload = read_message()
@@ -819,15 +1016,17 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             with send_lock:
                 open_[0] = False
-            # This window's terminals and run end with it, as in the runtime.
-            for term_id in mine_terms:
-                with app.lock:
-                    term = app.terminals.pop(term_id, None)
-                if term:
-                    term.kill()
+            # Unlike the runtime, this window's terminals and run carry on: it
+            # may come back (term.attach, run.attach), or the server stops
+            # them when nobody has for a while (App.watch).
+            with app.lock:
+                app.clients -= 1
+                terms = list(app.terminals.values())
+            for term in terms:
+                term.detach(send)
             run = app.run
-            if run is not None and run.id in mine_runs:
-                run.stop(force=True)
+            if run is not None:
+                run.detach(send)
 
 
 class Server(socketserver.ThreadingMixIn, HTTPServer):
@@ -841,6 +1040,35 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
+def state_path(root):
+    """Where the server for this folder says where it is (port and token)."""
+    name = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16] + ".json"
+    return Path(__file__).resolve().parent / "sessions" / name
+
+
+def running(state):
+    """The server already running for this folder, if it answers."""
+    try:
+        found = json.loads(state.read_text())
+        pid, port, token = int(found["pid"]), int(found["port"]), str(found["token"])
+        os.kill(pid, 0)
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/api/session", headers={"Host": "127.0.0.1:{}".format(port), "x-tandem-token": token})
+        ok = conn.getresponse().status == 200
+        conn.close()
+        return {"pid": pid, "port": port, "token": token} if ok else None
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        return None
+
+
+def stdin_closed():
+    try:
+        while sys.stdin.buffer.read(65536):
+            pass
+    except (OSError, ValueError):
+        pass
+
+
 def main(argv):
     if len(argv) != 2:
         print("usage: python3 lite.py <project folder>", file=sys.stderr)
@@ -849,29 +1077,51 @@ def main(argv):
     if not root.is_dir():
         print("tandem-error There's no folder {} on this server.".format(root), flush=True)
         return 1
+    state = state_path(root)
+
+    # The app came back: the server for this folder is still running (its
+    # terminals and run with it). Say where it is, and stay while this SSH
+    # connection lasts, or until that server stops.
+    found = running(state)
+    if found:
+        print("http://127.0.0.1:{}/".format(found["port"]), flush=True)
+        print("token={}".format(found["token"]), flush=True)
+        threading.Thread(target=lambda: (stdin_closed(), os._exit(0)), daemon=True).start()
+        while True:
+            time.sleep(2)
+            try:
+                os.kill(found["pid"], 0)
+            except OSError:
+                return 0
+
     app = App(root, secrets.token_urlsafe(32))
     server = Server(("127.0.0.1", 0), Handler)
     server.app = app
     app.port = server.server_address[1]
+    try:
+        state.parent.mkdir(parents=True, exist_ok=True)
+        tmp = state.with_suffix(".tmp{}".format(os.getpid()))
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"pid": os.getpid(), "port": app.port, "token": app.token, "folder": str(root)}, f)
+        os.replace(str(tmp), str(state))
+        app.state_file = state
+    except OSError:
+        pass  # found again only while this connection lasts
 
-    # Stop when the SSH connection that started this closes (its stdin ends).
-    def watch_stdin():
-        try:
-            while sys.stdin.buffer.read(65536):
-                pass
-        except (OSError, ValueError):
-            pass
-        app.stop_all()
-        time.sleep(0.5)
-        os._exit(0)
+    # The SSH connection that started this closed: carry on alone (App.watch).
+    def alone():
+        stdin_closed()
+        app.alone = True
 
-    threading.Thread(target=watch_stdin, daemon=True).start()
+    threading.Thread(target=alone, daemon=True).start()
+    threading.Thread(target=app.watch, daemon=True).start()
     print("http://127.0.0.1:{}/".format(app.port), flush=True)
     print("token={}".format(app.token), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        app.stop_all()
+        app.shutdown()
     return 0
 
 

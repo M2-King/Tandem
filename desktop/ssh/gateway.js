@@ -57,7 +57,10 @@ function asSocket(stream) {
 }
 
 // session: { tunnel(), server: { port, token } }; info: what the page shows.
-function startGateway({ session, uiDir, info }) {
+// setSession(): the app reconnected (a new SSH connection, maybe to the same
+// Tandem on the server): requests from now on go through it.
+function startGateway({ session: first, uiDir, info }) {
+  let session = first;
   const indexFile = path.join(uiDir, 'index.html');
   if (!fs.existsSync(indexFile)) throw new Error('This copy of Tandem is missing its UI files.');
   let origin = null;
@@ -156,7 +159,14 @@ function startGateway({ session, uiDir, info }) {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       origin = `http://127.0.0.1:${server.address().port}`;
-      resolve({ url: `${origin}/`, origin, close: () => server.close() });
+      resolve({
+        url: `${origin}/`,
+        origin,
+        close: () => server.close(),
+        setSession: (next) => {
+          session = next;
+        },
+      });
     });
   });
 }

@@ -184,6 +184,13 @@ jobs:
           sleep 1
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=15 -i "$RUNNER_TEMP/ssh_key" -p 2222 tandemssh@127.0.0.1 \
             'mkdir -p proj && printf "import helper\nprint(\"from the server:\", helper.X)\n" > proj/main.py && echo "X = 42" > proj/helper.py'
+          # A program that runs for a while, for the dropped connection.
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -i "$RUNNER_TEMP/ssh_key" -p 2222 tandemssh@127.0.0.1 'cat > proj/drop.py' <<'PY'
+          import time
+          for i in range(16):
+              print("tick %d" % i, flush=True)
+              time.sleep(0.5)
+          PY
           FP=$(ssh-keygen -lf "$RUNNER_TEMP/host_key.pub" | cut -d' ' -f2)
           failed() {
             echo "--- the app"; grep -a "TANDEM-SSH" "$RUNNER_TEMP/app-ssh.log" || true

@@ -47,6 +47,7 @@ class RemoteSession extends EventEmitter {
   // runs lite.py (files, the Terminal and Run) and nothing is installed.
   constructor({ target, auth, remoteDir, knownHosts, confirmHostKey, onProgress, fullTools = false }) {
     super();
+    this.options = { target, auth, remoteDir, knownHosts, confirmHostKey, onProgress, fullTools };
     this.target = { port: 22, folder: '~', ...target };
     this.auth = auth;
     this.remoteDir = remoteDir;
@@ -222,6 +223,43 @@ class RemoteSession extends EventEmitter {
           else if (!this.closed) this.emit('lost', null);
         });
       });
+    });
+  }
+
+  // The same server again, for reconnecting after the connection dropped: its
+  // host key must be the one seen before (nobody is asked), and nothing is
+  // installed. Tandem on the server may still be running (lite.py waits for
+  // the app): then it's the same port and token, and the page carries on.
+  again() {
+    return new RemoteSession({ ...this.options, confirmHostKey: async () => false, onProgress: () => {}, fullTools: false });
+  }
+
+  // The app disconnects on purpose: Tandem on the server stops now, rather
+  // than wait for the app to come back (the full runtime stops anyway when
+  // the connection closes).
+  async stopServer(timeoutMs = 3000) {
+    if (!this.server || this.closed) return;
+    const stream = await this.tunnel().catch(() => null);
+    if (!stream) return;
+    await new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        try {
+          stream.end();
+        } catch {
+          // closing anyway
+        }
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      stream.on('data', () => {});
+      stream.on('end', done);
+      stream.on('close', done);
+      stream.on('error', done);
+      stream.write(
+        `POST /api/session/stop HTTP/1.1\r\nHost: 127.0.0.1:${this.server.port}\r\nx-tandem-token: ${this.server.token}\r\n` +
+          'Content-Length: 0\r\nConnection: close\r\n\r\n'
+      );
     });
   }
 

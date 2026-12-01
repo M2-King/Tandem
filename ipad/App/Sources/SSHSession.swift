@@ -31,6 +31,9 @@ enum SSHAuthInput {
 }
 
 struct SSHFailure: LocalizedError {
+    // Not worth trying again (the server's identity changed or wasn't confirmed).
+    // (Declared first: SSHFailure(final: true, message: …), and SSHFailure(message: …).)
+    var final = false
     let message: String
     var errorDescription: String? { message }
 }
@@ -105,7 +108,7 @@ final class HostKeyCheck: NIOSSHClientServerAuthenticationDelegate, @unchecked S
         let info = HostKeyInfo(host: host, port: port, type: type, fingerprint: fingerprint)
         if let previous = known.lookup(host, port) {
             if previous == fingerprint { return validationCompletePromise.succeed(()) }
-            refusal = SSHFailure(message: "The server's identity changed. \(host) now shows the key \(fingerprint), not the \(previous) Tandem saw before. That can mean someone is intercepting the connection. Tandem didn't connect. If the server was reinstalled, ask its admin to confirm the new key, then forget the server in Tandem and connect again.")
+            refusal = SSHFailure(final: true, message: "The server's identity changed. \(host) now shows the key \(fingerprint), not the \(previous) Tandem saw before. That can mean someone is intercepting the connection. Tandem didn't connect. If the server was reinstalled, ask its admin to confirm the new key, then forget the server in Tandem and connect again.")
             return validationCompletePromise.fail(refusal!)
         }
         Task {
@@ -113,7 +116,7 @@ final class HostKeyCheck: NIOSSHClientServerAuthenticationDelegate, @unchecked S
                 known.remember(info)
                 validationCompletePromise.succeed(())
             } else {
-                refusal = SSHFailure(message: "Not connected: the server's identity wasn't confirmed.")
+                refusal = SSHFailure(final: true, message: "Not connected: the server's identity wasn't confirmed.")
                 validationCompletePromise.fail(refusal!)
             }
         }
@@ -180,6 +183,9 @@ final class SSHSession: @unchecked Sendable {
     private var serveTask: Task<Void, Never>?
     private var closed = false
     var onLost: (() -> Void)?
+    // How it signed in, kept in memory only, to reconnect after the
+    // connection drops (the iPad put away, a network that changed).
+    var auth: SSHAuthInput?
 
     private init(server: SSHServer, client: SSHClient, remotePort: Int, token: String) {
         self.server = server
@@ -332,7 +338,9 @@ final class SSHSession: @unchecked Sendable {
         let session = SSHSession(server: server, client: client, remotePort: 0, token: "")
         do {
             try Task.checkCancellation()
-            return try await session.start(files: files, fullTools: fullTools, progress: progress)
+            let running = try await session.start(files: files, fullTools: fullTools, progress: progress)
+            running.auth = auth
+            return running
         } catch {
             try? await client.close()
             throw error
@@ -428,6 +436,35 @@ final class SSHSession: @unchecked Sendable {
                 if once.claim() {
                     continuation.resume(throwing: SSHFailure(message: "Tandem stopped on the server before it was ready."))
                 }
+            }
+        }
+    }
+
+    // Whether the connection still works (a quick command, at most 8 s).
+    func ping() async -> Bool {
+        guard !closed else { return false }
+        return (try? await run("true", timeout: 8))?.ok == true
+    }
+
+    // The app disconnects on purpose: Tandem on the server stops now, rather
+    // than wait for the app to come back (the full runtime stops anyway when
+    // the connection closes).
+    func stopServer() async {
+        guard !closed else { return }
+        let request = "POST /api/session/stop HTTP/1.1\r\nHost: 127.0.0.1:\(remotePort)\r\nx-tandem-token: \(token)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        let once = Once()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            Task {
+                do {
+                    let tunnel = try await self.tunnel(onData: { _ in }, onClose: { if once.claim() { continuation.resume() } })
+                    tunnel.write(Data(request.utf8))
+                } catch {
+                    if once.claim() { continuation.resume() }
+                }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if once.claim() { continuation.resume() }
             }
         }
     }

@@ -124,12 +124,17 @@ function startRuntime(folder) {
 // Resolves once the runtime has exited (or after `waitMs`).
 function stopRuntime(waitMs = 0) {
   if (runtime?.remote) {
-    // On a server: closing the connection stops Tandem there.
+    // On a server: Tandem there stops (it would otherwise wait for the app to come back).
     const { session, gateway } = runtime.remote;
     runtime = null;
-    session.close();
-    gateway.close();
-    return Promise.resolve();
+    const stopped = session
+      .stopServer()
+      .catch(() => {})
+      .finally(() => {
+        session.close();
+        gateway.close();
+      });
+    return waitMs ? Promise.race([stopped, new Promise((r) => setTimeout(r, waitMs))]) : Promise.resolve();
   }
   const proc = runtime?.proc;
   runtime = null;
@@ -412,13 +417,49 @@ async function connectRemote(prefill = null) {
   const { session, gateway, server } = result;
   stopRuntime(); // this computer's project (or an earlier server)
   runtime = { remote: { session, gateway, server }, url: gateway.url, origin: gateway.origin, folder: `${server.label}:${server.folder}` };
-  session.on('lost', () => {
-    if (runtime?.remote?.session !== session) return;
-    if (!quitting && win && !win.isDestroyed()) win.webContents.send('desktop:runtime-exit', null);
-  });
+  session.on('lost', () => reconnectRemote(session));
   if (win && !win.isDestroyed()) win.loadURL(gateway.url);
   else createWindow(null, gateway.url);
   return true;
+}
+
+// The connection to the server dropped (sleep, a network change, a router):
+// connect again by itself, for up to 10 minutes. Tandem on the server waits
+// for the app (lite.py), so usually it's the same one: the page carries on,
+// and its terminal and run attach again. Only if Tandem there had to start
+// again does the page reload.
+const RECONNECT_DELAYS = [1, 2, 5, 10, 20, 30];
+async function reconnectRemote(lost) {
+  const remote = runtime?.remote;
+  if (!remote || remote.session !== lost || remote.reconnecting) return;
+  remote.reconnecting = true;
+  const started = Date.now();
+  for (let attempt = 0; runtime?.remote === remote && Date.now() - started < 10 * 60 * 1000; attempt++) {
+    await new Promise((r) => setTimeout(r, RECONNECT_DELAYS[Math.min(attempt, RECONNECT_DELAYS.length - 1)] * 1000));
+    if (runtime?.remote !== remote) return;
+    const next = lost.again();
+    try {
+      await next.connect();
+    } catch (e) {
+      next.close();
+      if (e.code === 'HOST_KEY_CHANGED') break; // never connect to a server that isn't the same one
+      continue;
+    }
+    if (runtime?.remote !== remote) {
+      next.close();
+      return;
+    }
+    const same = next.server.port === lost.server?.port && next.server.token === lost.server?.token;
+    lost.close();
+    remote.session = next;
+    remote.gateway.setSession(next);
+    remote.reconnecting = false;
+    next.on('lost', () => reconnectRemote(next));
+    if (!same && win && !win.isDestroyed()) win.loadURL(remote.gateway.url);
+    return;
+  }
+  remote.reconnecting = false;
+  if (runtime?.remote === remote && !quitting && win && !win.isDestroyed()) win.webContents.send('desktop:runtime-exit', null);
 }
 
 // ---------------------------------------------------------------- IPC (from the page)

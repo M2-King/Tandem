@@ -26,6 +26,19 @@ Tandem can open a folder on a server over SSH, like VS Code's Remote-SSH, on Win
 
 Project code runs with the project's own environment on the server (`.venv`, or the interpreter chosen in Environment), else the server's `python3`, exactly as on a computer.
 
+## Staying connected
+
+iPadOS suspends an app soon after it goes to the background, and its connections with it; laptops sleep; networks change and routers drop idle connections. Tandem doesn't try to keep the connection from ever dropping. Instead, nothing is lost when it drops, and the app connects again by itself:
+
+- **Tandem on the server waits for the app.** When the connection that started `lite.py` closes, it carries on: the Terminal's shells and a running program keep going, and their output is kept (about 1 MB per stream). It stops when no window has been connected for 30 minutes and no program is running, or at once when you choose **Disconnect**.
+- **The app reconnects by itself**, on iPad when it comes back to the foreground, when the connection drops, and when a check every 30 seconds fails; on desktop when the connection drops. It retries for up to 10 minutes (after 1, 2, 5, 10, 20, then every 30 seconds), signing in as before (the sign-in is kept in memory for this) and only to a server showing the same host key. iPad shows "Reconnecting to …" meanwhile, with a way back to the iPad's own projects.
+- **The page carries on.** The reconnected app finds the same Tandem on the server (`~/.tandem/remote/<version>/sessions/`, readable only by you), so the page isn't reloaded: the Terminal attaches to the same shell and shows what it missed, and the run's output continues where it stopped, each line once. Only if Tandem there had to start again does the page reload (files are on the server, so nothing is lost but the Terminal's history).
+- **Keep-alive**: the page sends a small message every 25 seconds, so idle connections aren't dropped on the way.
+
+With the full tools (notebooks and the debugger), the connection is restored the same way, but Tandem's full runtime stops when its connection closes: the page reloads with a new one, and a running program or notebook kernel stops.
+
+Running something that must survive even longer (hours, or a reboot of the app's device)? In the Terminal, `tmux` (or `screen`) on the server keeps it going regardless: `tmux new -s main`, later `tmux attach -t main`. Mosh isn't supported.
+
 ## Requirements
 
 - A Linux or macOS server with SSH and a POSIX shell (Windows servers aren't supported).
@@ -54,6 +67,6 @@ The same, from the iPad app: ⋯ → **Connect to SSH server…** opens a native
 - `runtime/tests/test_remote_flags.py`: the runtime's server flags (`--print-token`, `--exit-with-stdin`, `--no-ui`).
 - The runtime's whole test suite passes on Python 3.9 and 3.10 (the versions only servers use) with the 3.9 and 3.10 pins of `constraints.txt`, except the assistant's key check on 3.9 (its last Anthropic SDK; the assistant isn't offered on servers).
 - `desktop/ssh/ssh.test.cjs`: connection details, host key fingerprints, known hosts, and the gateway (the server's Host and Origin, what stays on this device).
-- `runtime/tests/test_remote_lite.py`: `lite.py` with this Python and any in `TANDEM_TEST_LITE_PYTHONS` (checked locally on 3.8, 3.9 and 3.13; `vermin` finds nothing newer than 3.6): host, token and origin checks, files, Run with `input()`, an error and Stop, the Terminal, what needs the full tools, and stopping when the connection closes.
-- `ipad/tests/ssh.cjs`: the iPad app in the simulator connected to the CI Mac's `sshd` (OpenSSH 9, which refuses RSA with SHA-1), signing in with an RSA key in OpenSSH format, then one in PEM format and an ed25519 key, as it is (Citadel, files sent through shell commands with no SFTP on that server, `lite.py`, the gateway): Run and the Terminal on the server, in the iPad layout.
-- `packaging/ssh-e2e.cjs`: the desktop app against a real `sshd` (CI: the macOS runner, with a packaged app; Tandem runs there on the server's own Python 3.9, macOS's `/usr/bin/python3`): host key confirmation; connected as it is (`lite.py`, nothing installed): Run, the Terminal, notebooks asking for the full tools; Disconnect (Tandem stops on the server); a key sign-in with **Also install notebooks and the debugger**: Step through and a notebook cell; and a changed host key refused.
+- `runtime/tests/test_remote_lite.py`: `lite.py` with this Python and any in `TANDEM_TEST_LITE_PYTHONS` (checked locally on 3.8, 3.13 and 3.14; `vermin` finds nothing newer than 3.6): host, token and origin checks, files, Run with `input()`, an error and Stop, the Terminal, what needs the full tools; a window coming back to its terminal and to a run that went on (nothing lost, nothing twice), the app finding the same server again, Disconnect stopping it, and stopping when nobody comes back.
+- `ipad/tests/ssh.cjs`: the iPad app in the simulator connected to the CI Mac's `sshd` (OpenSSH 9, which refuses RSA with SHA-1), signing in with an RSA key in OpenSSH format (with the connection dropped mid-run, as for desktop), then one in PEM format and an ed25519 key, as it is (Citadel, files sent through shell commands with no SFTP on that server, `lite.py`, the gateway): Run and the Terminal on the server, in the iPad layout.
+- `packaging/ssh-e2e.cjs`: the desktop app against a real `sshd` (CI: the macOS runner, with a packaged app; Tandem runs there on the server's own Python 3.9, macOS's `/usr/bin/python3`): host key confirmation; connected as it is (`lite.py`, nothing installed): Run, the Terminal, notebooks asking for the full tools; the connection dropped on the server mid-run (the app reconnects by itself, the page isn't reloaded, every line of the run arrives once, the Terminal is the same shell); Disconnect (Tandem stops on the server); a key sign-in with **Also install notebooks and the debugger**: Step through and a notebook cell; and a changed host key refused.

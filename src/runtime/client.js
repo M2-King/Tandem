@@ -1,6 +1,12 @@
 // Connection to the local runtime: authenticated HTTP requests plus one
 // WebSocket for live events. The socket reconnects on its own; listeners can
 // follow its state ('connecting' | 'connected' | 'disconnected').
+//
+// resume: the runtime said (hello) it keeps terminals and runs for a window
+// whose connection dropped (Tandem on an SSH server without the full tools,
+// runtime/remote/lite.py), so they wait for the connection instead of ending.
+// A ping every 25 s keeps an idle connection from being dropped on the way
+// (routers, SSH).
 
 export class RuntimeClient {
   constructor({ token, socket = true }) {
@@ -10,6 +16,8 @@ export class RuntimeClient {
     this.state = 'connecting';
     this.socket = null;
     this.retry = 0;
+    this.resume = false;
+    this.pinger = null;
     // On iPad there is no runtime process to connect to: Python runs in the page.
     if (socket) this.connect();
   }
@@ -45,6 +53,8 @@ export class RuntimeClient {
     this.setState(this.retry ? 'disconnected' : 'connecting');
     socket.onopen = () => {
       this.retry = 0;
+      clearInterval(this.pinger);
+      this.pinger = setInterval(() => this.send({ type: 'ping' }), 25000);
       this.setState('connected');
     };
     socket.onmessage = (e) => {
@@ -54,10 +64,12 @@ export class RuntimeClient {
       } catch {
         return;
       }
+      if (event.type === 'hello') this.resume = !!event.resume;
       this.listeners.forEach((fn) => fn(event));
     };
     socket.onclose = () => {
       if (this.socket !== socket) return;
+      clearInterval(this.pinger);
       this.setState('disconnected');
       this.retry += 1;
       setTimeout(() => this.connect(), Math.min(5000, 600 * this.retry));

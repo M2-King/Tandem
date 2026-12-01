@@ -36,6 +36,24 @@ const check = (ok, msg) => {
   if (!ok) failures++;
 };
 
+// A command on the server, as the test user.
+function onServer(command, input) {
+  const args = ['-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'StrictHostKeyChecking=no', '-o', `UserKnownHostsFile=${os.devNull}`, '-i', E.SSH_KEY, '-p', E.SSH_PORT, `${E.SSH_USER}@${E.SSH_HOST}`, command];
+  return execFileSync('ssh', args, { encoding: 'utf8', input });
+}
+
+// Drops the user's SSH connections on the server, as a network change or
+// sleep would (root locally; sudo on CI).
+function dropConnections() {
+  const pattern = `sshd: ${E.SSH_USER}`;
+  const argv = process.getuid?.() === 0 ? ['pkill', '-f', pattern] : ['sudo', '-n', 'pkill', '-f', pattern];
+  try {
+    execFileSync(argv[0], argv.slice(1));
+  } catch {
+    // pkill: 1 when nothing matched
+  }
+}
+
 // Tandem processes running on the server for this user.
 function serverRuntimes() {
   const args = ['-o', 'BatchMode=yes', '-o', 'LogLevel=ERROR', '-o', 'StrictHostKeyChecking=no', '-o', `UserKnownHostsFile=${os.devNull}`, '-i', E.SSH_KEY, '-p', E.SSH_PORT, `${E.SSH_USER}@${E.SSH_HOST}`, 'ps -u "$(id -u)" -o args= | grep -cE "[t]andem serve|[l]ite\\.py" || true'];
@@ -104,6 +122,8 @@ const runtimeStatus = (p) =>
 const editorText = (p) => p.evaluate(() => document.querySelector('.output-lines')?.innerText || '');
 
 (async () => {
+  // A program that runs for a while, for the dropped connection.
+  onServer(`cat > ${E.SSH_FOLDER}/drop.py`, 'import time\nfor i in range(16):\n    print("tick %d" % i, flush=True)\n    time.sleep(0.5)\n');
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'tandem-ssh-e2e-'));
   const app = await launch(userData);
   let win = await app.firstWindow();
@@ -165,6 +185,40 @@ const editorText = (p) => p.evaluate(() => document.querySelector('.output-lines
   await win.waitForFunction((u) => new RegExp(`WHO=${u}`).test(document.querySelector('.terminal-host')?.innerText || ''), E.SSH_USER, { timeout: 20000 });
   check(true, `the Terminal is a shell on the server: ${(await win.locator('.terminal-host').innerText()).match(/WHO=\S+ WHERE=\S+/g)?.pop()}`);
   await win.screenshot({ path: path.join(out, 'ssh-3-terminal.png') });
+
+  // ---- the connection drops (sleep, a network change): the app reconnects by
+  // itself, the page carries on, the run and the shell carried on on the server.
+  await win.locator('.terminal-host').click();
+  await win.keyboard.type('echo SHELL=$$\n');
+  await win.waitForFunction(() => /SHELL=\d+/.test(document.querySelector('.terminal-host')?.innerText || ''), null, { timeout: 20000 });
+  const shellBefore = (await win.locator('.terminal-host').innerText()).match(/SHELL=(\d+)/)[1];
+  await win.evaluate(() => {
+    window.__beforeDrop = true;
+  });
+  await showFiles(win);
+  await win.getByRole('treeitem', { name: 'drop.py' }).click();
+  await hideFiles(win);
+  await win.locator('.run-control .split-main').click();
+  await win.waitForFunction(() => /tick 2\b/.test(document.querySelector('.output-lines')?.innerText || ''), null, { timeout: 60000 });
+  dropConnections();
+  const tDrop = Date.now();
+  await win.waitForFunction(() => /tick 15\b/.test(document.querySelector('.output-lines')?.innerText || ''), null, { timeout: 120000 });
+  const ran = await editorText(win);
+  const ticks = ran.match(/tick \d+/g) || [];
+  check(
+    ticks.length === 16 && ticks.every((t, i) => t === `tick ${i}`),
+    `after the connection dropped, the run carried on: every tick once (${ticks.length}), back in ${Math.round((Date.now() - tDrop) / 1000)} s`
+  );
+  check(/carries on on the server/.test(ran), 'the run said the connection dropped and it carried on');
+  check(await win.evaluate(() => window.__beforeDrop === true), 'the page carried on (not reloaded)');
+  await win.getByRole('tab', { name: 'Terminal' }).click();
+  await win.locator('.terminal-host').click();
+  await win.keyboard.type('echo SHELL-AGAIN=$$\n');
+  const shellAfter = await win
+    .waitForFunction(() => (document.querySelector('.terminal-host')?.innerText || '').match(/SHELL-AGAIN=(\d+)/)?.[1], null, { timeout: 30000 })
+    .then((h) => h.jsonValue(), () => null);
+  check(shellAfter === shellBefore, `the Terminal is the same shell after reconnecting (PID ${shellBefore} → ${shellAfter})`);
+  await win.screenshot({ path: path.join(out, 'ssh-3b-reconnected.png') });
 
   // Stays on this computer.
   check((await win.getByRole('button', { name: 'Shared projects' }).count()) === 0, 'Shared projects isn’t offered on a server');

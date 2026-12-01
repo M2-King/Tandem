@@ -115,9 +115,16 @@ export function createLocalBackend(config, { socket = true } = {}) {
     // The Terminal panel: a shell in the project folder with the project's
     // environment first on PATH (runtime/terminals.py). Only the person types here.
     // shared: a Tandem Cowork shared project's id (a terminal in its working copy).
+    // On a server that keeps terminals for a window whose connection dropped
+    // (client.resume), the shell carries on there: when the connection comes
+    // back, this attaches to it again and gets the output it missed (seen:
+    // how much of it the server had sent, in its own counting).
     startTerminal({ cols, rows, shared = null }, { onStart, onOutput, onExit, onRejected }) {
       const id = uid('term');
       let ended = false;
+      let away = false;
+      let seen = 0;
+      const size = { cols, rows };
       const end = (fn) => {
         if (ended) return;
         ended = true;
@@ -128,17 +135,29 @@ export function createLocalBackend(config, { socket = true } = {}) {
       const off = client.on((e) => {
         if (e.id !== id) return;
         if (e.type === 'term.started') onStart?.(e);
-        else if (e.type === 'term.output') onOutput?.(e.data);
-        else if (e.type === 'term.exit') end(() => onExit?.(e.code));
-        else if (e.type === 'term.rejected') end(() => onRejected?.(e.message));
+        else if (e.type === 'term.output' || e.type === 'term.attached') {
+          if (e.type === 'term.attached') away = false;
+          seen = e.end ?? seen + (e.data?.length || 0);
+          if (e.data) onOutput?.(e.data);
+        } else if (e.type === 'term.exit') end(() => onExit?.(e.code));
+        else if (e.type === 'term.rejected') end(() => (away ? onExit?.(null, e.message) : onRejected?.(e.message)));
       });
       const offState = client.onState((state) => {
-        if (state === 'disconnected') end(() => onExit?.(null, 'The connection to the runtime was lost.'));
+        if (state === 'disconnected') {
+          if (client.resume) away = true;
+          else end(() => onExit?.(null, 'The connection to the runtime was lost.'));
+        } else if (state === 'connected' && away) {
+          client.send({ type: 'term.attach', id, since: seen, ...size });
+        }
       });
       if (!client.send({ type: 'term.start', id, cols, rows, ...(shared ? { shared } : {}) })) end(() => onRejected?.('The runtime isn’t connected.'));
       return {
         write: (data) => !ended && client.send({ type: 'term.input', id, data }),
-        resize: (c, r) => !ended && client.send({ type: 'term.resize', id, cols: c, rows: r }),
+        resize: (c, r) => {
+          size.cols = c;
+          size.rows = r;
+          if (!ended) client.send({ type: 'term.resize', id, cols: c, rows: r });
+        },
         kill: () => !ended && client.send({ type: 'term.kill', id }),
       };
     },
@@ -232,6 +251,10 @@ export function createLocalBackend(config, { socket = true } = {}) {
       let metrics = null;
       let python = null;
       let done = false;
+      // On a server that keeps runs going while the connection is away
+      // (client.resume): how much of each stream the server had sent.
+      const seen = { out: 0, err: 0 };
+      let away = false;
       const startedAt = Date.now();
       let droppedLines = 0;
       const lines = lineCollector(
@@ -263,8 +286,15 @@ export function createLocalBackend(config, { socket = true } = {}) {
             python = event.python;
             onStart?.({ python: event.python, cwd: event.cwd });
             break;
-          case 'run.output':
+          case 'run.output': {
+            const kind = event.stream === 'err' ? 'err' : 'out';
+            seen[kind] = event.end ?? seen[kind] + (event.text?.length || 0);
             lines.push(event.stream, event.text);
+            break;
+          }
+          case 'run.lost':
+            lines.push('err', `\n[${event.message}]\n`);
+            finish({ status: 'error', lostConnection: true, durationMs: Date.now() - startedAt, error: null });
             break;
           case 'run.figure':
             figures.push({
@@ -319,9 +349,15 @@ export function createLocalBackend(config, { socket = true } = {}) {
       // If the runtime goes away mid-run, say so. The process is stopped by the
       // runtime when its window disconnects.
       const offState = client.onState((state) => {
-        if (state === 'disconnected') {
+        if (state === 'disconnected' && client.resume) {
+          if (!away) lines.push('err', '\n[The connection dropped: the program carries on on the server. Reconnecting…]\n');
+          away = true;
+        } else if (state === 'disconnected') {
           lines.push('err', '\n[Lost the connection to the Tandem runtime. The run was stopped.]\n');
           finish({ status: 'error', lostConnection: true, durationMs: Date.now() - startedAt, error: null });
+        } else if (state === 'connected' && away) {
+          away = false;
+          client.send({ type: 'run.attach', id, since: { ...seen } });
         }
       });
 

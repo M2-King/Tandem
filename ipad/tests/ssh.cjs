@@ -7,6 +7,7 @@
 // quick: only that the app signed in and Run works on the server (for each
 // further kind of key).
 const { webkit } = require('playwright');
+const { execFileSync } = require('node:child_process');
 
 const [url, user, mode] = process.argv.slice(2);
 let failures = 0;
@@ -69,6 +70,41 @@ const check = (ok, msg) => {
     .waitForFunction((u) => new RegExp(`WHO=${u}\\b`).test(document.querySelector('.terminal-host')?.innerText || ''), user, { timeout: 30000 })
     .then(() => true, () => false);
   check(who, `the Terminal is a shell on the server as ${user}`);
+
+  // ---- the connection drops (the iPad put away, a network change): the app
+  // reconnects by itself; the page, the run and the shell carry on.
+  await page.locator('.terminal-host').click();
+  await page.keyboard.type('echo SHELL=$$\n');
+  await page.waitForFunction(() => /SHELL=\d+/.test(document.querySelector('.terminal-host')?.innerText || ''), null, { timeout: 20000 });
+  const shellBefore = (await page.locator('.terminal-host').innerText()).match(/SHELL=(\d+)/)[1];
+  await page.evaluate(() => {
+    window.__beforeDrop = true;
+  });
+  if (!(await page.locator('[role=treeitem]:visible').count())) await page.locator('button[aria-label="Show files"]:visible').first().click();
+  await page.getByRole('treeitem', { name: 'drop.py' }).click();
+  if (await page.locator('.scrim:visible').count()) await page.keyboard.press('Escape');
+  await page.locator('.run-control .split-main').click();
+  await page.waitForFunction(() => /tick 2\b/.test(document.querySelector('.output-lines')?.innerText || ''), null, { timeout: 60000 });
+  try {
+    execFileSync('sudo', ['-n', 'pkill', '-f', `sshd: ${user}`]); // every SSH connection of that user, on the server
+  } catch {
+    // pkill: 1 when nothing matched
+  }
+  const tDrop = Date.now();
+  await page.waitForFunction(() => /tick 15\b/.test(document.querySelector('.output-lines')?.innerText || ''), null, { timeout: 120000 });
+  const ticks = (await page.locator('.output-lines').innerText()).match(/tick \d+/g) || [];
+  check(
+    ticks.length === 16 && ticks.every((t, i) => t === `tick ${i}`),
+    `after the connection dropped, the app reconnected and the run carried on: every tick once (${ticks.length}), back in ${Math.round((Date.now() - tDrop) / 1000)} s`
+  );
+  check(await page.evaluate(() => window.__beforeDrop === true), 'the page carried on (not reloaded)');
+  await page.getByRole('tab', { name: 'Terminal' }).click();
+  await page.locator('.terminal-host').click();
+  await page.keyboard.type('echo SHELL-AGAIN=$$\n');
+  const shellAfter = await page
+    .waitForFunction(() => (document.querySelector('.terminal-host')?.innerText || '').match(/SHELL-AGAIN=(\d+)/)?.[1], null, { timeout: 30000 })
+    .then((h) => h.jsonValue(), () => null);
+  check(shellAfter === shellBefore, `the Terminal is the same shell after reconnecting (PID ${shellBefore} → ${shellAfter})`);
 
   const ai = await page.evaluate(async () => (await fetch('/api/ai/settings')).status);
   check(ai === 403, 'AI settings stay on the iPad');
