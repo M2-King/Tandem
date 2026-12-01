@@ -56,12 +56,63 @@ struct TandemApp: App {
                 Text(host.lostMessage ?? "")
             }
         }
+        .commands { TandemCommands(host: host) }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
                 host.ensureRunning()
                 // Back from the background: iPadOS may have closed the connection meanwhile.
                 Task { await host.checkRemote() }
             }
+        }
+    }
+}
+
+// Menus and keyboard shortcuts for a hardware keyboard (a Magic Keyboard).
+// Registered here so iPadOS lists them while ⌘ is held, and shows them in its
+// menu bar; each one is the page's own action (App.jsx: tandem:command).
+// Text editing keys (⌘C, ⌘V, ⌘Z, ⌘F, ⌘↩ to run a cell) stay with the page.
+@MainActor
+struct TandemCommands: Commands {
+    @ObservedObject var host: AppHost
+
+    private func send(_ name: String) { TandemWebView.current?.command(name) }
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New File") { send("new-file") }
+                .keyboardShortcut("n")
+            Button("Close Tab") { send("close-tab") }
+                .keyboardShortcut("w")
+            Divider()
+            Button("Connect to SSH Server…") { host.showConnect() }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+            Button("Disconnect") { host.disconnect() }
+                .disabled(!host.isRemote)
+        }
+        CommandMenu("Run") {
+            Button("Run") { send("run") }
+                .keyboardShortcut("r")
+            Button("Step Through") { send("step") }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+            // Magic Keyboards often have no Esc key: ⌘. is Stop while
+            // something runs, else Escape (in the Terminal, for the shell).
+            Button("Stop / Escape") { send("escape") }
+                .keyboardShortcut(".")
+        }
+        CommandGroup(before: .sidebar) {
+            Button("Files") { send("toggle-files") }
+                .keyboardShortcut("b")
+            Button("Output") { send("toggle-results") }
+                .keyboardShortcut("j")
+            Button("Terminal") { send("terminal") }
+                .keyboardShortcut("`", modifiers: .control)
+            Button("Assistant") { send("toggle-assistant") }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+            Divider()
+            Button("Next Tab") { send("next-tab") }
+                .keyboardShortcut("]", modifiers: [.command, .shift])
+            Button("Previous Tab") { send("previous-tab") }
+                .keyboardShortcut("[", modifiers: [.command, .shift])
         }
     }
 }
@@ -76,6 +127,7 @@ final class AppHost: ObservableObject {
     @Published var reconnecting: String? // the connection to the server dropped and is being restored
     private var server: LocalServer?
     private var session: SSHSession? // a project on an SSH server, while connected
+    var isRemote: Bool { session != nil }
     private var reconnectTask: Task<Void, Never>?
     private var heartbeat: Task<Void, Never>?
     var origin: String { url.map { "\($0.scheme!)://\($0.host!):\($0.port!)" } ?? "" }

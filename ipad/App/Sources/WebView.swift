@@ -26,6 +26,7 @@ struct WebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let view = TandemWebView(frame: .zero, configuration: config)
+        TandemWebView.current = view
         view.isOpaque = false
         view.backgroundColor = .clear
         view.scrollView.backgroundColor = .clear
@@ -100,6 +101,15 @@ struct WebView: UIViewRepresentable {
 // Reports the window's place on the screen to the page whenever it changes
 // (rotation, resizing, moving the window), in points, which are CSS pixels here.
 final class TandemWebView: WKWebView {
+    // The one page the app shows, for its menu and keyboard commands.
+    static weak var current: TandemWebView?
+
+    // A command from the app's menus or keyboard shortcuts, for the page (App.jsx: tandem:command).
+    func command(_ name: String) {
+        guard name.range(of: #"^[a-z-]+$"#, options: .regularExpression) != nil else { return }
+        evaluateJavaScript("window.dispatchEvent(new CustomEvent('tandem:command', { detail: '\(name)' }))")
+    }
+
     private var lastGeometry = ""
     private var timer: Timer?
     private var pinned: NSKeyValueObservation?

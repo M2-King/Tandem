@@ -896,6 +896,63 @@ export default function App() {
     setResultsTab(ok ? 'Variables' : 'Output');
   };
 
+  // The iPad app's menus and keyboard shortcuts (a Magic Keyboard): the app
+  // registers them itself, so holding ⌘ lists them and iPadOS's menu bar
+  // shows them, and sends each here as a tandem:command event.
+  const commandRef = useRef(null);
+  commandRef.current = (name) => {
+    const tabs = ws.openTabs || [];
+    const at = tabs.indexOf(ws.activePath);
+    switch (name) {
+      case 'run':
+        return handleRun();
+      case 'step':
+        return IS_LOCAL ? handleTrace('step') : undefined;
+      case 'escape': {
+        // ⌘. (Magic Keyboards often have no Esc key): in the Terminal, Escape
+        // for the shell; else Stop while something runs; else Escape (closes
+        // menus, dialogs, the editor's find and suggestions).
+        const active = document.activeElement;
+        if (active?.closest?.('.terminal-host')) {
+          import('./components/TerminalView.jsx').then((m) => m.typeInTerminal('\x1b'));
+          return undefined;
+        }
+        if ((sqlMode && sql.status === 'running') || (exec.session && !exec.session.finished)) return stopKeys.current?.();
+        const event = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+        // keyCode too: the editor (Monaco) reads it.
+        Object.defineProperty(event, 'keyCode', { get: () => 27 });
+        Object.defineProperty(event, 'which', { get: () => 27 });
+        (active && active !== document.body ? active : document).dispatchEvent(event);
+        return undefined;
+      }
+      case 'new-file':
+        return IS_LOCAL || inCowork ? setNewFileOpen(sqlMode ? 'sql' : 'python') : undefined;
+      case 'close-tab':
+        return ws.activePath ? closeTab(ws.activePath) : undefined;
+      case 'next-tab':
+      case 'previous-tab':
+        if (tabs.length > 1) ws.openFile(tabs[(at + (name === 'next-tab' ? 1 : tabs.length - 1)) % tabs.length]);
+        return undefined;
+      case 'toggle-files':
+        return toggleFiles();
+      case 'toggle-results':
+        return setResultsOpen((open) => !open);
+      case 'terminal':
+        if (!terminalAvailable) return undefined;
+        setResultsOpen(true);
+        return setResultsTab('Terminal');
+      case 'toggle-assistant':
+        return toggleAssistant();
+      default:
+        return undefined;
+    }
+  };
+  useEffect(() => {
+    const onCommand = (e) => commandRef.current?.(String(e.detail || ''));
+    window.addEventListener('tandem:command', onCommand);
+    return () => window.removeEventListener('tandem:command', onCommand);
+  }, []);
+
   // Point out new charts without switching tabs on the user.
   const runCount = exec.runs.length;
   useEffect(() => {

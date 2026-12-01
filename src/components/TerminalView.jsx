@@ -8,6 +8,14 @@ import { Loader2 } from 'lucide-react';
 // shows again. When the shell ends, a key starts a new one.
 
 let current = null; // { term, fit, element, handle, ended, backend }
+
+// Text for the running shell as if typed (the iPad app's ⌘. sends Escape:
+// Magic Keyboards often have no Esc key). Whether there was a shell to take it.
+export function typeInTerminal(data) {
+  if (!current || current.ended || !current.handle) return false;
+  current.handle.write(data);
+  return true;
+}
 let loading = null;
 
 const css = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
