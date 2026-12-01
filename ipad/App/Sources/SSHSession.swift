@@ -440,10 +440,26 @@ final class SSHSession: @unchecked Sendable {
         }
     }
 
-    // Whether the connection still works (a quick command, at most 8 s).
-    func ping() async -> Bool {
+    // Whether the connection still works: a channel to Tandem on the server
+    // opens (one round trip; no shell, so a slow ~/.bashrc doesn't count), within `timeout`.
+    func ping(timeout: Double = 15) async -> Bool {
         guard !closed else { return false }
-        return (try? await run("true", timeout: 8))?.ok == true
+        let once = Once()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            Task {
+                do {
+                    let tunnel = try await self.tunnel(onData: { _ in }, onClose: {})
+                    tunnel.close()
+                    if once.claim() { continuation.resume(returning: true) }
+                } catch {
+                    if once.claim() { continuation.resume(returning: false) }
+                }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                if once.claim() { continuation.resume(returning: false) }
+            }
+        }
     }
 
     // The app disconnects on purpose: Tandem on the server stops now, rather

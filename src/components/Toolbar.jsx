@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ImagePlus,
   PanelLeft,
@@ -34,6 +34,23 @@ import WindowControls from './WindowControls.jsx';
 import { MATERIAL_LABELS } from '../state/useDesktop.js';
 import { shownVersion, updateStatusText } from '../state/useUpdates.js';
 import { IS_IPAD } from '../runtime/config.js';
+
+// The SSH server this project is on, and the round trip to it (the page →
+// the app → SSH → Tandem there and back): slow when it's half a second or more.
+const SLOW_MS = 500;
+function RemoteChip({ remote, client }) {
+  const [ms, setMs] = useState(client?.latency ?? null);
+  useEffect(() => client?.onLatency?.(setMs), [client]);
+  const slow = ms !== null && ms >= SLOW_MS;
+  const trip = ms === null ? '' : ` Round trip: ${ms} ms${slow ? ' (slow: the network or a VPN on the way)' : ''}.`;
+  return (
+    <span className={`remote-chip ${slow ? 'is-slow' : ''}`} tabIndex={0} data-tooltip={`On ${remote.label}, in ${remote.folder}. Code runs on that server.${trip}`}>
+      <Server size={12} aria-hidden="true" />
+      <span className="remote-chip-text">{remote.label}</span>
+      {ms !== null && <span className="remote-chip-ms">{ms} ms</span>}
+    </span>
+  );
+}
 
 function SaveStatus({ state, onDisk }) {
   if (state === 'failed') {
@@ -162,6 +179,7 @@ export default function Toolbar({
   updates,
   onRestartToUpdate,
   remote,
+  remoteClient,
   onConnectSsh,
   onDisconnectSsh,
 }) {
@@ -181,12 +199,7 @@ export default function Toolbar({
               /
             </span>
             <span className="project-name">{projectName}</span>
-            {remote && (
-              <span className="remote-chip" tabIndex={0} data-tooltip={`On ${remote.label}, in ${remote.folder}. Code runs on that server.`}>
-                <Server size={12} aria-hidden="true" />
-                <span className="remote-chip-text">{remote.label}</span>
-              </span>
-            )}
+            {remote && <RemoteChip remote={remote} client={remoteClient} />}
             {modeBadge}
             <SaveStatus state={saveState} onDisk={savesToDisk} />
           </>

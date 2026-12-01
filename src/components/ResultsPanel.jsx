@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { REMOTE } from '../runtime/config.js';
 import { X, Play, Loader2, AlertCircle, RotateCcw, MessageSquarePlus, Wrench, Maximize2, ArrowRight, Info, GitCompare, Code2, ChevronRight, Package, Square } from 'lucide-react';
 import IconButton from './IconButton.jsx';
 import FigureView from './FigureView.jsx';
@@ -9,7 +10,12 @@ import { useRunMode } from '../lib/runMode.js';
 const version = (run) => (run.versionLabel ? ` · ${run.versionLabel}` : '');
 
 const TABS = ['Output', 'Variables', 'Charts', 'Runs'];
-const TerminalView = lazy(() => import('./TerminalView.jsx'));
+const loadTerminal = () => import('./TerminalView.jsx');
+const TerminalView = lazy(loadTerminal);
+// On an SSH server, the terminal's code is loaded ahead (it comes from the
+// app, but a slow connection can keep the page's requests busy): opening
+// the Terminal then waits only for the server.
+if (REMOTE) setTimeout(loadTerminal, 2000);
 
 function Empty({ title, text, children }) {
   return (

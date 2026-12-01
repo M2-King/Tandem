@@ -42,7 +42,9 @@ const check = (ok, msg) => {
     await page.waitForTimeout(5000);
   }
   await page.locator('.remote-chip').waitFor({ timeout: 10000 });
-  check(true, `the page shows the server: ${(await page.locator('.remote-chip').innerText()).trim()}`);
+  check(true, `the page shows the server: ${(await page.locator('.remote-chip-text').innerText()).trim()}`);
+  await page.locator('.remote-chip-ms').waitFor({ timeout: 30000 });
+  check(true, `…and the round trip to it: ${(await page.locator('.remote-chip-ms').innerText()).trim()}`);
   check((await page.evaluate(() => document.documentElement.dataset.shell)) === 'ipad', 'in the iPad layout');
   await page.locator('.runtime-status.tone-up').waitFor({ timeout: 120000 });
   check(true, `the server's Python: ${(await page.locator('.runtime-status').innerText()).trim()}`);

@@ -204,15 +204,25 @@ final class AppHost: ObservableObject {
         heartbeat = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
-                await self?.checkRemote()
+                await self?.checkRemote(patient: true)
             }
         }
     }
 
-    func checkRemote() async {
+    // patient (the regular check): reconnect only after two misses in a row,
+    // so one slow moment on a slow network isn't taken for a lost connection.
+    // Back from the background, one miss is enough.
+    private var missedChecks = 0
+    func checkRemote(patient: Bool = false) async {
         guard let session, reconnectTask == nil else { return }
-        if await session.ping() { return }
+        if await session.ping() {
+            missedChecks = 0
+            return
+        }
         guard self.session === session, reconnectTask == nil else { return }
+        missedChecks += 1
+        if patient && missedChecks < 2 { return }
+        missedChecks = 0
         reconnect(session)
     }
 

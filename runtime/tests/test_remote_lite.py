@@ -160,6 +160,13 @@ def test_terminal(lite):
         events(ws, lambda e: e["type"] == "term.exit")
 
 
+def test_ping_answers_with_the_time_sent(lite):
+    # The page measures the round trip to the server with it.
+    with socket(lite) as ws:
+        ws.send(json.dumps({"type": "ping", "t": 1234.5}))
+        assert events(ws, lambda e: e["type"] == "pong")[-1] == {"type": "pong", "t": 1234.5}
+
+
 def test_a_window_that_comes_back_gets_its_terminal_back(lite):
     with socket(lite) as ws:
         assert json.loads(ws.recv(timeout=10)) == {"type": "hello", "resume": True, "version": "light-2"}

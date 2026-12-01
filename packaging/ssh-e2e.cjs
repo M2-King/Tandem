@@ -148,8 +148,11 @@ const editorText = (p) => p.evaluate(() => document.querySelector('.output-lines
   const light = await runtimeStatus(win);
   check(light.runtime?.light === true && light.python?.ok, `the server's own Python runs it: ${light.python?.version} (${light.python?.path})`);
   await win.locator('.runtime-status.tone-up').waitFor({ timeout: 60000 });
-  const chip = (await win.locator('.remote-chip').innerText()).trim();
+  const chip = (await win.locator('.remote-chip-text').innerText()).trim();
   check(chip === `${E.SSH_USER}@${E.SSH_HOST}${E.SSH_PORT !== '22' ? `:${E.SSH_PORT}` : ''}`, `the window shows the server: ${chip}`);
+  await win.locator('.remote-chip-ms').waitFor({ timeout: 30000 });
+  const trip = (await win.locator('.remote-chip-ms').innerText()).trim();
+  check(/^\d+ ms$/.test(trip), `…and the round trip to it: ${trip}`);
   check(serverRuntimes() === 1, 'one Tandem runtime runs on the server');
   const pagePassword = await win.evaluate((pw) => document.documentElement.outerHTML.includes(pw), E.SSH_PASSWORD);
   check(!pagePassword, 'the password never reached the Tandem page');

@@ -996,6 +996,8 @@ class Handler(BaseHTTPRequestHandler):
                 send({"type": "kernel.rejected", "id": mid, "message": needs_full("Notebooks"), "code": "light"})
             elif kind == "job.start":
                 send({"type": "job.rejected", "id": mid, "message": needs_full("Environments and packages")})
+            elif kind == "ping":
+                send({"type": "pong", "t": message.get("t")})  # the page measures the round trip
 
         # Tells the page this server keeps terminals and runs for it when the
         # connection drops (the full runtime doesn't).

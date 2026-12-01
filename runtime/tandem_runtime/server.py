@@ -594,7 +594,7 @@ def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cl
                 elif kind == "job.cancel":
                     await jobs.cancel(str(message.get("id")))
                 elif kind == "ping":
-                    await send({"type": "pong"})
+                    await send({"type": "pong", "t": message.get("t")})  # the page measures the round trip
         except (WebSocketDisconnect, RuntimeError, ValueError):
             pass
         finally:

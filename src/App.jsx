@@ -1220,6 +1220,7 @@ export default function App() {
         hideWork={onSharedHome}
         onSharedProjects={onSharedHome || REMOTE ? null : () => cowork.go('home')}
         remote={REMOTE}
+        remoteClient={REMOTE ? backend.client : null}
         onConnectSsh={SSH && !inCowork && !onSharedHome ? () => SSH.connect() : null}
         onDisconnectSsh={SSH && REMOTE ? () => SSH.disconnect() : null}
         projectName={projectName}

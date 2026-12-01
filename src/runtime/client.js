@@ -6,7 +6,8 @@
 // whose connection dropped (Tandem on an SSH server without the full tools,
 // runtime/remote/lite.py), so they wait for the connection instead of ending.
 // A ping every 25 s keeps an idle connection from being dropped on the way
-// (routers, SSH).
+// (routers, SSH); its answer gives the round trip (latency, onLatency), which
+// a project on an SSH server shows beside the server's name.
 
 export class RuntimeClient {
   constructor({ token, socket = true }) {
@@ -18,6 +19,8 @@ export class RuntimeClient {
     this.retry = 0;
     this.resume = false;
     this.pinger = null;
+    this.latency = null; // ms, the last ping's round trip
+    this.latencyListeners = new Set();
     // On iPad there is no runtime process to connect to: Python runs in the page.
     if (socket) this.connect();
   }
@@ -54,8 +57,10 @@ export class RuntimeClient {
     socket.onopen = () => {
       this.retry = 0;
       clearInterval(this.pinger);
-      this.pinger = setInterval(() => this.send({ type: 'ping' }), 25000);
+      const ping = () => this.send({ type: 'ping', t: performance.now() });
+      this.pinger = setInterval(ping, 25000);
       this.setState('connected');
+      ping();
     };
     socket.onmessage = (e) => {
       let event;
@@ -65,6 +70,10 @@ export class RuntimeClient {
         return;
       }
       if (event.type === 'hello') this.resume = !!event.resume;
+      if (event.type === 'pong' && typeof event.t === 'number') {
+        this.latency = Math.max(0, Math.round(performance.now() - event.t));
+        this.latencyListeners.forEach((fn) => fn(this.latency));
+      }
       this.listeners.forEach((fn) => fn(event));
     };
     socket.onclose = () => {
@@ -91,6 +100,11 @@ export class RuntimeClient {
   on(fn) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+
+  onLatency(fn) {
+    this.latencyListeners.add(fn);
+    return () => this.latencyListeners.delete(fn);
   }
 
   onState(fn) {

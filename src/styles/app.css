@@ -7313,3 +7313,11 @@ textarea.nbw-input {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.remote-chip-ms {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.remote-chip.is-slow .remote-chip-ms {
+  color: var(--warning, #e0a43a);
+}
