@@ -2,10 +2,13 @@
 // TANDEM_SSH_TEST; see .github/workflows/ipad.yml). Drives the app's page
 // from WebKit on the Mac, as ipad/tests/web.cjs does.
 //
-//   node ipad/tests/ssh.cjs http://127.0.0.1:47831/ <ssh user>
+//   node ipad/tests/ssh.cjs http://127.0.0.1:47831/ <ssh user> [quick]
+//
+// quick: only that the app signed in and Run works on the server (for each
+// further kind of key).
 const { webkit } = require('playwright');
 
-const [url, user] = process.argv.slice(2);
+const [url, user, mode] = process.argv.slice(2);
 let failures = 0;
 let unfinished = () => 'none';
 let runtimeShown = async () => '';
@@ -51,6 +54,11 @@ const check = (ok, msg) => {
   await page.locator('.run-control .split-main').click();
   await page.waitForFunction(() => /from the server/.test(document.querySelector('.output-lines')?.innerText || ''), null, { timeout: 120000 });
   check(true, `Run on the server: ${(await page.locator('.output-lines').innerText()).trim().split('\n').pop()}`);
+  if (mode === 'quick') {
+    await browser.close();
+    console.log(failures ? `\n${failures} iPad SSH check(s) FAILED` : '\nSigned in, and Run works on the server.');
+    process.exit(failures ? 1 : 0);
+  }
 
   await page.getByRole('tab', { name: 'Terminal' }).click();
   await page.locator('.terminal-host .xterm').waitFor({ timeout: 30000 });

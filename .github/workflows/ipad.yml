@@ -165,9 +165,14 @@ jobs:
           # macOS lets only the Remote Login group (com.apple.access_ssh) sign in over SSH.
           sudo dseditgroup -o read com.apple.access_ssh > /dev/null 2>&1 || sudo dseditgroup -o create -q com.apple.access_ssh
           sudo dseditgroup -o edit -a tandemssh -t user com.apple.access_ssh
+          # Keys the iPad signs in with: ed25519; RSA in OpenSSH format; RSA in PEM (as cloud consoles give).
+          # This sshd (OpenSSH 9) refuses RSA with SHA-1, as servers since OpenSSH 8.8 do.
           ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/ssh_key"
+          ssh-keygen -q -t rsa -b 3072 -N '' -f "$RUNNER_TEMP/rsa_key"
+          ssh-keygen -q -t rsa -b 2048 -m PEM -N '' -f "$RUNNER_TEMP/rsa_pem"
+          head -n 1 "$RUNNER_TEMP/rsa_pem"
           sudo mkdir -p /Users/tandemssh/.ssh
-          sudo cp "$RUNNER_TEMP/ssh_key.pub" /Users/tandemssh/.ssh/authorized_keys
+          cat "$RUNNER_TEMP/ssh_key.pub" "$RUNNER_TEMP/rsa_key.pub" "$RUNNER_TEMP/rsa_pem.pub" | sudo tee /Users/tandemssh/.ssh/authorized_keys > /dev/null
           sudo chown -R tandemssh /Users/tandemssh/.ssh
           sudo chmod 700 /Users/tandemssh/.ssh && sudo chmod 600 /Users/tandemssh/.ssh/authorized_keys
           sudo ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/host_key"
@@ -179,29 +184,24 @@ jobs:
           sleep 1
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=15 -i "$RUNNER_TEMP/ssh_key" -p 2222 tandemssh@127.0.0.1 \
             'mkdir -p proj && printf "import helper\nprint(\"from the server:\", helper.X)\n" > proj/main.py && echo "X = 42" > proj/helper.py'
-          TEST=$(python3 -c 'import base64, json, sys; print(base64.b64encode(json.dumps({"host": "127.0.0.1", "port": 2222, "user": "tandemssh", "folder": "~/proj", "key": open(sys.argv[1]).read(), "fingerprint": sys.argv[2]}).encode()).decode())' \
-            "$RUNNER_TEMP/ssh_key" "$(ssh-keygen -lf "$RUNNER_TEMP/host_key.pub" | cut -d' ' -f2)")
-          xcrun simctl terminate "$UDID" app.tandem.ipad || true
-          SIMCTL_CHILD_TANDEM_SSH_TEST="$TEST" xcrun simctl launch --stderr="$RUNNER_TEMP/app-ssh.log" "$UDID" app.tandem.ipad
-          node ipad/tests/ssh.cjs http://127.0.0.1:47831/ tandemssh || {
+          FP=$(ssh-keygen -lf "$RUNNER_TEMP/host_key.pub" | cut -d' ' -f2)
+          failed() {
             echo "--- the app"; grep -a "TANDEM-SSH" "$RUNNER_TEMP/app-ssh.log" || true
-            echo "--- on the server"; sudo ls -la /Users/tandemssh/.tandem/remote/*/ 2>/dev/null || true
-            ps -axo user,pid,etime,args | grep -E "[l]ite\.py|[b]ootstrap\.sh|[t]andem serve" || true
-            echo "--- lite.py on its own, as the server user: several requests in a row"
-            LITE_PY=$(ps -axo args | grep "[l]ite\.py" | head -n 1 | awk '{print $1}')
-            LITE=$(ls /Users/tandemssh/.tandem/remote/*/lite.py | head -n 1)
-            for PY in "$LITE_PY" /usr/bin/python3; do
-              echo "with $PY"; OUT=/tmp/lite-probe-$RANDOM.out
-              sudo -u tandemssh -H sh -c "cd ~ && (sleep 300 | '$PY' '$LITE' ~/proj > $OUT 2>&1 &)"
-              for i in $(seq 60); do grep -q '^token=' $OUT 2>/dev/null && break; sleep 1; done
-              echo "  started after ${i} s"; cat $OUT
-              PORT=$(sed -n 's#^http://127.0.0.1:\([0-9]*\)/$#\1#p' $OUT); TOKEN=$(sed -n 's/^token=//p' $OUT)
-              for p in status files status files files; do curl -s -m 30 -o /dev/null -w "  /api/$p: %{http_code} in %{time_total}s\n" -H "x-tandem-token: $TOKEN" "http://127.0.0.1:$PORT/api/$p" || echo "  /api/$p: no answer in 30 s"; done
-            done
-            sudo -u tandemssh -H sh -c 'cd ~ && time /usr/bin/python3 -c "import sys; print(sys.version)"' || true
             echo "--- sshd log"; sudo tail -40 "$RUNNER_TEMP/sshd.log"
-            xcrun simctl io "$UDID" screenshot ipad-simulator-ssh.png || true; exit 1; }
-          echo "--- the app"; grep -a "TANDEM-SSH" "$RUNNER_TEMP/app-ssh.log" || true
+            xcrun simctl io "$UDID" screenshot ipad-simulator-ssh.png || true; exit 1
+          }
+          for run in "rsa_key full" "rsa_pem quick" "ssh_key quick"; do
+            set -- $run
+            echo "=== signing in with $1 ($(head -n 1 "$RUNNER_TEMP/$1"))"
+            TEST=$(python3 -c 'import base64, json, sys; print(base64.b64encode(json.dumps({"host": "127.0.0.1", "port": 2222, "user": "tandemssh", "folder": "~/proj", "key": open(sys.argv[1]).read(), "fingerprint": sys.argv[2]}).encode()).decode())' \
+              "$RUNNER_TEMP/$1" "$FP")
+            xcrun simctl terminate "$UDID" app.tandem.ipad || true
+            : > "$RUNNER_TEMP/app-ssh.log"
+            SIMCTL_CHILD_TANDEM_SSH_TEST="$TEST" xcrun simctl launch --stderr="$RUNNER_TEMP/app-ssh.log" "$UDID" app.tandem.ipad
+            node ipad/tests/ssh.cjs http://127.0.0.1:47831/ tandemssh "$2" || failed
+            echo "--- the app"; grep -a "TANDEM-SSH" "$RUNNER_TEMP/app-ssh.log" || true
+            sudo grep "Accepted publickey" "$RUNNER_TEMP/sshd.log" | tail -n 1 || true
+          done
           xcrun simctl io "$UDID" screenshot ipad-simulator-ssh.png || true
 
       - uses: actions/upload-artifact@v4

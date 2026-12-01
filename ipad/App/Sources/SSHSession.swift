@@ -217,21 +217,13 @@ final class SSHSession: @unchecked Sendable {
         return RemoteFiles(bootstrap: bootstrap, constraints: constraints, lite: lite, wheel: wheel, wheelName: wheelName, id: String(id))
     }
 
-    private static func authentication(_ auth: SSHAuthInput, username: String) throws -> SSHAuthenticationMethod {
+    // Keys: SSHKeys.swift (OpenSSH and PEM files; ed25519, ECDSA, RSA with SHA-256).
+    private static func authentication(_ auth: SSHAuthInput, username: String) throws -> SSHKeys.Prepared {
         switch auth {
         case .password(let password):
-            return .passwordBased(username: username, password: password)
+            return SSHKeys.Prepared(method: .passwordBased(username: username, password: password), refusalHint: nil)
         case .key(let text, let passphrase):
-            let secret = passphrase.flatMap { $0.isEmpty ? nil : Data($0.utf8) }
-            if let key = try? Curve25519.Signing.PrivateKey(sshEd25519: text, decryptionKey: secret) {
-                return .ed25519(username: username, privateKey: key)
-            }
-            if let key = try? Insecure.RSA.PrivateKey(sshRsa: text, decryptionKey: secret) {
-                return .rsa(username: username, privateKey: key)
-            }
-            throw SSHFailure(message: text.contains("ENCRYPTED") || secret != nil
-                ? "Tandem couldn't open that key: check its passphrase."
-                : "Tandem couldn't read that private key. On iPad it takes ed25519 and RSA keys in OpenSSH format.")
+            return try SSHKeys.prepare(text: text, passphrase: passphrase, username: username)
         }
     }
 
@@ -314,12 +306,13 @@ final class SSHSession: @unchecked Sendable {
         let files = try remoteFiles()
         progress("Connecting to \(server.label)…")
         let check = HostKeyCheck(host: server.host, port: server.port, known: known, confirm: confirm)
+        let signIn = try authentication(auth, username: server.username)
         let client: SSHClient
         do {
             client = try await SSHClient.connect(
                 host: server.host,
                 port: server.port,
-                authenticationMethod: try authentication(auth, username: server.username),
+                authenticationMethod: signIn.method,
                 hostKeyValidator: .custom(check),
                 reconnect: .never
             )
@@ -329,7 +322,7 @@ final class SSHSession: @unchecked Sendable {
             if let refusal = check.refusal { throw refusal }
             let text = String(describing: error)
             if text.contains("authentication") || text.contains("Authentication") || text.contains("allAuthenticationOptionsFailed") {
-                throw SSHFailure(message: "The server refused the sign-in. Check the username and the password or key.")
+                throw SSHFailure(message: "The server refused the sign-in. Check the username and the password or key." + (signIn.refusalHint.map { " " + $0 } ?? ""))
             }
             throw SSHFailure(message: "Couldn't connect to \(server.host) on port \(server.port) (\(error.localizedDescription)).")
         }
