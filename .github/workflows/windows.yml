@@ -176,6 +176,14 @@ jobs:
           Write-Output "App: $exe"
           node packaging/desktop-smoke.cjs $exe (Resolve-Path smoke-project-env/Scripts/python.exe).Path desktop-screen.jpg
 
+      # Oracle in the SQL workspace, against a stand-in for ORDS REST-Enabled
+      # SQL: the password encrypted by Windows, the SQL sent by the app.
+      - name: Check Oracle connections
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem desktop/release/win-unpacked/*.exe | Where-Object { $_.Name -like 'Tandem*.exe' } | Select-Object -First 1).FullName
+          node packaging/oracle-e2e.cjs $exe oracle-windows.png
+
       - name: Check updates in an installed Tandem Staging
         if: github.ref == 'refs/heads/cowork'
         shell: pwsh
@@ -224,7 +232,9 @@ jobs:
         if: always()
         with:
           name: desktop-screenshot
-          path: desktop-screen.jpg
+          path: |
+            desktop-screen.jpg
+            oracle-windows.png
           if-no-files-found: ignore
 
   release:

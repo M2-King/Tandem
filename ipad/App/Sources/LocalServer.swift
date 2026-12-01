@@ -17,6 +17,7 @@ final class LocalServer {
     let store: ProjectStore
     let ai: AISettingsStore
     let secure = SecureStore() // the Cowork sign-in, kept between launches
+    let oracle = OracleConnections() // Oracle connections for the SQL workspace, passwords in the Keychain
     let token: String
     let selftest: Bool
     private(set) var port: UInt16 = 0
@@ -196,6 +197,8 @@ final class LocalServer {
         let target = String(parts[1])
         let path = String(target.split(separator: "?", maxSplits: 1).first ?? "")
         guard path.hasPrefix("/api/") || path == "/ws" else { return false }
+        // Oracle connections stay on this iPad: handled here, as in the iPad's own projects.
+        if path.hasPrefix("/api/oracle/") { return false }
 
         var headers: [(String, String)] = []
         var host = ""
@@ -261,11 +264,14 @@ final class LocalServer {
             if let origin = request.headers["origin"], origin != "http://127.0.0.1:\(port)", origin != "http://localhost:\(port)" {
                 return reply(error(403, "Origin not allowed"))
             }
-            guard let presented = request.headers["x-tandem-token"], presented == token else {
+            // In a project on an SSH server the page holds the server's token; only /api/oracle is answered here then.
+            let remoteToken = request.path.hasPrefix("/api/oracle/") ? remote?.token : nil
+            guard let presented = request.headers["x-tandem-token"], presented == token || (remoteToken != nil && presented == remoteToken) else {
                 return reply(error(403, "Missing or wrong session token"))
             }
         }
         if request.path.hasPrefix("/api/ai/proxy/") { return proxy(request, reply: reply) }
+        if request.path.hasPrefix("/api/oracle/") { return oracleAPI(request, reply: reply) }
         do {
             if protected { return reply(try api(request)) }
             return serveStatic(request, reply: reply)
@@ -341,6 +347,37 @@ final class LocalServer {
             return json(["ok": true])
         default:
             return error(404, "Not found")
+        }
+    }
+
+    // MARK: Oracle: connections kept here, the page's SQL sent to the saved address.
+
+    private func oracleAPI(_ r: Request, reply: @escaping (Response) -> Void) {
+        let answer: (Result<[String: Any], APIError>) -> Void = { result in
+            switch result {
+            case .success(let body): reply(self.json(body))
+            case .failure(let e): reply(self.error(e.status, e.message))
+            }
+        }
+        switch (r.method, r.path) {
+        case ("GET", "/api/oracle/connections"):
+            answer(.success(["connections": oracle.list()]))
+        case ("POST", "/api/oracle/connections"):
+            oracle.save(bodyJSON(r), reply: answer)
+        case ("DELETE", "/api/oracle/connections"):
+            do {
+                try oracle.remove(r.query["id"] ?? "")
+                answer(.success(["ok": true]))
+            } catch let e as APIError {
+                answer(.failure(e))
+            } catch {
+                answer(.failure(APIError(status: 500, message: error.localizedDescription)))
+            }
+        case ("POST", "/api/oracle/run"):
+            let b = bodyJSON(r)
+            oracle.run(b["id"] as? String ?? "", body: b["body"] as? String ?? "", reply: answer)
+        default:
+            reply(error(404, "Not found"))
         }
     }
 

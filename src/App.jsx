@@ -29,6 +29,7 @@ import { RuntimeStatus, DemoBadge } from './components/RuntimeStatus.jsx';
 import NewFileDialog from './components/NewFileDialog.jsx';
 import EnvironmentDialog from './components/EnvironmentDialog.jsx';
 import DatabasePanel from './components/DatabasePanel.jsx';
+import OracleDialog from './components/OracleDialog.jsx';
 import SqlResults from './components/SqlResults.jsx';
 import { useSqlWorkspace } from './state/useSqlWorkspace.js';
 import { registerPythonCompletion } from './lib/pythonCompletion.js';
@@ -281,6 +282,7 @@ export default function App() {
         ? 'No Python interpreter found for this project'
         : null;
   const [newFileOpen, setNewFileOpen] = useState(null); // null, or the kind of file to start with
+  const [oracleDialog, setOracleDialog] = useState(null); // { editing } while the Oracle connection dialog is open
   const [envDialog, setEnvDialog] = useState(null); // { tab, focusModule }
   // Add files…: copy files from elsewhere (any kind) into the project.
   const addFiles = ws.addFiles;
@@ -1373,6 +1375,7 @@ export default function App() {
             <DatabasePanel
               sql={sql}
               onNewDatabase={() => setNewFileOpen('database')}
+              onOracle={(editing) => setOracleDialog({ editing })}
               onPreview={(table) => {
                 sql.preview(table);
                 setResultsOpen(true);
@@ -1662,6 +1665,22 @@ export default function App() {
           onChanged={() => {
             runtime.refresh();
             setSharedEnvTick((n) => n + 1);
+          }}
+        />
+      )}
+      {oracleDialog && (
+        <OracleDialog
+          sql={sql}
+          editing={oracleDialog.editing}
+          onClose={() => setOracleDialog(null)}
+          onConnected={(connection, { remembered }) => {
+            setOracleDialog(null);
+            sql.open(`oracle:${connection.id}`);
+            notify(
+              remembered
+                ? `Connected to ${connection.name}`
+                : `Connected to ${connection.name}. This computer can’t encrypt the password, so Tandem forgets it when it closes.`
+            );
           }}
         />
       )}

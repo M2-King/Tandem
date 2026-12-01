@@ -17,6 +17,8 @@ the iPad build can be tested without an iPad.
 * /api/ai/settings       provider settings; keys are kept here, never returned
 * /api/secure            small secrets the page keeps between launches (the Cowork sign-in)
 * /api/ai/proxy/<p>/...  requests to the AI provider, with the key added here
+* /api/oracle/...        Oracle connections (passwords kept here) and the SQL sent
+                         to their ORDS REST-Enabled SQL address (OracleConnections.swift)
 
 Every response is cross-origin isolated (COOP/COEP), which the page needs for
 SharedArrayBuffer (input() and the debugger wait on shared memory).
@@ -25,6 +27,7 @@ SharedArrayBuffer (input() and the debugger wait on shared memory).
 from __future__ import annotations
 
 import argparse
+import base64
 import hmac
 import json
 import mimetypes
@@ -65,6 +68,7 @@ class State:
         self.config = config
         self.ai = AISettings(config)
         self.secure: dict[str, str] = {}  # the app keeps these in the iPad Keychain (SecureStore.swift)
+        self.oracle: list[dict] = []  # the app keeps these in the iPad Keychain (OracleConnections.swift)
         self.projects.mkdir(parents=True, exist_ok=True)
         existing = sorted(p.name for p in projects.iterdir() if p.is_dir() and not p.name.startswith("."))
         if not existing:
@@ -135,6 +139,9 @@ def make_handler(state: State):
 
         def do_POST(self):
             self.route("POST")
+
+        def do_DELETE(self):
+            self.route("DELETE")
 
         def route(self, method: str):
             url = urllib.parse.urlsplit(self.path)
@@ -240,6 +247,8 @@ def make_handler(state: State):
                     else:
                         state.secure[name] = value
                     return self.json({"ok": True})
+            if path.startswith("/api/oracle/"):
+                return self.oracle(method, path, query)
             if path == "/api/ai/settings":
                 if method == "GET":
                     return self.json({**state.ai.public(), "stored_in": "iPad Keychain"})
@@ -248,6 +257,58 @@ def make_handler(state: State):
                     out = state.ai.update(d.get("provider", ""), model=d.get("model"), base_url=d.get("base_url"),
                                           api_key=d.get("api_key"), clear_key=bool(d.get("clear_key")), activate=d.get("activate"))
                     return self.json({**out, "stored_in": "iPad Keychain"})
+            return self.error(404, "Not found")
+
+        # ---------------- Oracle (the same as OracleConnections.swift)
+        def ords(self, connection: dict, body: bytes, timeout: float):
+            auth = base64.b64encode(f"{connection['user']}:{connection['password']}".encode()).decode()
+            request = urllib.request.Request(connection["url"], data=body, method="POST", headers={
+                "Content-Type": "application/json", "Accept": "application/json", "Authorization": f"Basic {auth}"})
+            try:
+                with urllib.request.urlopen(request, timeout=timeout) as r:
+                    return r.status, r.read().decode("utf-8", "replace")
+            except urllib.error.HTTPError as exc:
+                return exc.code, exc.read().decode("utf-8", "replace")
+
+        def oracle(self, method, path, query):
+            visible = lambda c: {k: c[k] for k in ("id", "name", "url", "user")}  # noqa: E731
+            if path == "/api/oracle/connections" and method == "GET":
+                return self.json({"connections": [visible(c) for c in state.oracle]})
+            if path == "/api/oracle/connections" and method == "DELETE":
+                state.oracle = [c for c in state.oracle if c["id"] != query.get("id")]
+                return self.json({"ok": True})
+            d = json.loads(self.body() or b"{}")
+            try:
+                if path == "/api/oracle/connections" and method == "POST":
+                    old = next((c for c in state.oracle if c["id"] == d.get("id")), None)
+                    if d.get("id") and not old:
+                        return self.error(404, "That connection isn't on this iPad any more.")
+                    url = urllib.parse.urlsplit(str(d.get("url") or ""))
+                    local = url.hostname in ("localhost", "127.0.0.1", "::1")
+                    if not (url.scheme == "https" or (url.scheme == "http" and local)) or not url.path.endswith("/_/sql") or url.query:
+                        return self.error(400, "That isn't a REST-Enabled SQL address (…/ords/<user>/_/sql).")
+                    connection = {"id": old["id"] if old else secrets.token_hex(8), "name": str(d.get("name") or "").strip(),
+                                  "url": url.geturl(), "user": str(d.get("user") or "").strip(),
+                                  "password": d.get("password") or (old or {}).get("password") or ""}
+                    if not connection["name"] or not connection["user"] or not connection["password"]:
+                        return self.error(400, "A field is empty.")
+                    status, text = self.ords(connection, b'{"statementText":"SELECT USER FROM dual","limit":1}', 30)
+                    try:
+                        ok = status == 200 and isinstance(json.loads(text).get("items"), list)
+                    except ValueError:
+                        ok = False
+                    if not ok:
+                        return self.json({"ok": False, "status": status, "text": text[:4000]})
+                    state.oracle = [c for c in state.oracle if c["id"] != connection["id"]] + [connection]
+                    return self.json({"ok": True, "connection": visible(connection), "status": status, "text": text})
+                if path == "/api/oracle/run" and method == "POST":
+                    connection = next((c for c in state.oracle if c["id"] == d.get("id")), None)
+                    if not connection:
+                        return self.error(404, "That Oracle connection isn't on this iPad any more.")
+                    status, text = self.ords(connection, str(d.get("body") or "").encode(), 300)
+                    return self.json({"status": status, "text": text})
+            except (urllib.error.URLError, OSError) as exc:
+                return self.error(502, f"Couldn't reach the database ({getattr(exc, 'reason', exc)}).")
             return self.error(404, "Not found")
 
         def proxy(self, method, rest, query):

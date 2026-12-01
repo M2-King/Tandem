@@ -4395,7 +4395,14 @@ html[data-shell='ipad'][data-windowed='true'] .toolbar {
   padding-bottom: 8px;
 }
 .db-choose {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   padding: 0 10px 6px;
+}
+.db-choose-select {
+  flex: 1;
+  min-width: 0;
 }
 .db-choose select {
   width: 100%;
@@ -4498,10 +4505,15 @@ html[data-shell='ipad'][data-windowed='true'] .toolbar {
   align-self: flex-start;
   margin: 6px 10px 0;
 }
+.db-hint > svg {
+  flex: none;
+  margin-top: 2px;
+}
 .db-hint {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 5px;
+  line-height: 1.4;
   margin: 6px 12px 0;
   font-size: 11px;
   color: var(--text-muted);
@@ -4605,6 +4617,23 @@ html[data-shell='ipad'][data-windowed='true'] .toolbar {
 }
 .sql-done svg {
   color: var(--success);
+}
+.sql-message,
+.sql-detail pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.16);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  white-space: pre;
+  overflow-x: auto;
+  color: var(--text-secondary);
+}
+.sql-detail summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
 }
 .sql-history {
   list-style: none;

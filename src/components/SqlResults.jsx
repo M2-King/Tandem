@@ -71,7 +71,14 @@ function Statement({ result, index, onCopied }) {
               {result.line ? `, line ${result.line}` : ''}
             </p>
             <p className="mono">{result.error}</p>
+            {result.hint && <p>{result.hint}</p>}
             {result.sql && <p className="sql-snippet mono">{shortSql(result.sql)}</p>}
+            {result.detail && result.detail !== result.error && (
+              <details className="sql-detail">
+                <summary>Oracle’s report</summary>
+                <pre className="mono">{result.detail}</pre>
+              </details>
+            )}
           </div>
         </div>
       </div>
@@ -95,13 +102,20 @@ function Statement({ result, index, onCopied }) {
           {shortSql(result.sql)}
         </span>
         <span className="sql-meta">
-          {query
-            ? `${result.total} row${result.total === 1 ? '' : 's'}${result.truncated ? ` (first ${result.rows.length} shown)` : ''}`
-            : result.modified
-              ? `${result.modified} row${result.modified === 1 ? '' : 's'} changed`
-              : 'Done'}
-          {' · '}
-          {result.ms} ms
+          {[
+            query
+              ? result.more
+                ? `First ${result.rows.length} rows (there are more)`
+                : `${result.total} row${result.total === 1 ? '' : 's'}${result.truncated ? ` (first ${result.rows.length} shown)` : ''}`
+              : result.message
+                ? null // the message below says it
+                : result.modified
+                  ? `${result.modified} row${result.modified === 1 ? '' : 's'} changed`
+                  : 'Done',
+            result.ms != null ? `${result.ms} ms` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </span>
         {query && result.rows.length > 0 && <IconButton icon={Copy} label="Copy as CSV" className="icon-btn-sm" onClick={copy} />}
       </div>
@@ -111,9 +125,12 @@ function Statement({ result, index, onCopied }) {
         ) : (
           <p className="sql-empty">No rows.</p>
         )
+      ) : result.message && result.message.includes('\n') ? (
+        <pre className="sql-message mono">{result.message}</pre>
       ) : (
         <p className="sql-done">
-          <CheckCircle2 size={14} aria-hidden="true" /> {result.modified ? `${result.modified} row${result.modified === 1 ? '' : 's'} changed` : 'Done'}
+          <CheckCircle2 size={14} aria-hidden="true" />{' '}
+          {result.message || (result.modified ? `${result.modified} row${result.modified === 1 ? '' : 's'} changed` : 'Done')}
         </p>
       )}
     </div>
@@ -175,10 +192,16 @@ export default function SqlResults({ sql, onClose, onRerun, notify }) {
           <>
             <p className="sql-summary">
               {result.label || `${results.length} statement${results.length === 1 ? '' : 's'}`} on <span className="mono">{result.database}</span>
-              {result.changed && ' · changes saved'}
+              {result.changed && (result.engine === 'oracle' ? (results.some((r) => r.error) ? '' : ' · committed') : ' · changes saved')}
               {result.ms != null && ` · ${result.ms} ms`}
             </p>
-            {result.stopped && <p className="muted-text pad">Stopped. The database is as it was last saved.</p>}
+            {result.stopped && (
+              <p className="muted-text pad">
+                {result.engine === 'oracle'
+                  ? 'Stopped waiting. Oracle may still finish what it was running.'
+                  : 'Stopped. The database is as it was last saved.'}
+              </p>
+            )}
             {result.error && <p className="field-error pad">{result.error}</p>}
             {results.map((r, i) => (
               <Statement key={i} result={r} index={i} onCopied={notify} />

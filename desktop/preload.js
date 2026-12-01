@@ -1,7 +1,8 @@
 // The only bridge between the Tandem page and the desktop app: a few window
-// actions and the update state. No file system, process or network access is
-// exposed here; updates take no arguments, so the page can't choose what to
-// download or from where.
+// actions and the update state. No file system or process access is exposed
+// here; updates take no arguments, so the page can't choose what to download
+// or from where. The network is reached only for Oracle connections the
+// person saved, at their saved address.
 const { contextBridge, ipcRenderer } = require('electron');
 
 const listen = (channel) => (callback) => {
@@ -35,6 +36,14 @@ contextBridge.exposeInMainWorld('tandemDesktop', {
     onState: listen('desktop:updates'),
   }),
   onOpenFile: listen('desktop:open-file'),
+  // Oracle connections for the SQL workspace: the app keeps the passwords and
+  // sends the SQL to the saved address; the page never gets a password back.
+  oracle: Object.freeze({
+    list: () => ipcRenderer.invoke('desktop:oracle-list'),
+    save: (fields) => ipcRenderer.invoke('desktop:oracle-save', fields),
+    remove: (id) => ipcRenderer.invoke('desktop:oracle-remove', id),
+    run: (id, body) => ipcRenderer.invoke('desktop:oracle-run', id, body),
+  }),
   // Projects on an SSH server: the app shows its own connect window (the page
   // never sees passwords or keys).
   ssh: Object.freeze({

@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test:cowork-db": "node --test supabase/tests/cowork.test.mjs supabase/tests/live-text.test.mjs",
     "test:cowork-merge": "node --test src/cowork/live/merge.test.mjs src/cowork/live/liveText.test.mjs",
-    "cowork:local": "node supabase/tests/local-supabase.mjs"
+    "cowork:local": "node supabase/tests/local-supabase.mjs",
+    "test:sql": "node --test src/sql/oracleCompat.test.mjs src/sql/oracle.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.134.0",

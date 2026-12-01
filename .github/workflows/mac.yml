@@ -134,6 +134,13 @@ jobs:
           npm install --no-save "playwright@1.64.1"
           node packaging/desktop-smoke.cjs "${{ steps.app.outputs.path }}/Contents/MacOS/${{ steps.app.outputs.name }}" "$PWD/smoke-project-env/bin/python" desktop-screen-mac.png
 
+      # Oracle in the SQL workspace, against a stand-in for ORDS REST-Enabled
+      # SQL: the password kept in the Keychain, the SQL sent by the app.
+      - name: Check Oracle connections
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+        run: node packaging/oracle-e2e.cjs "${{ steps.app.outputs.path }}/Contents/MacOS/${{ steps.app.outputs.name }}" oracle-mac.png
+
       # Projects on an SSH server: a real sshd on this runner (port 2222, its
       # own test user with a password and a key), and the packaged app
       # connects to it. The user's python3 is the system's 3.9, so Tandem
@@ -204,5 +211,6 @@ jobs:
           name: mac-desktop-screenshot
           path: |
             desktop-screen-mac.png
+            oracle-mac.png
             ssh-shots/
           if-no-files-found: ignore

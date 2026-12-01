@@ -14,7 +14,7 @@
 // and the window shows the app's own UI through a gateway on this computer
 // (ssh/gateway.js) that reaches the server's runtime through the connection.
 
-const { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, net, safeStorage, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -31,6 +31,7 @@ if (DATA_FOLDER && !app.commandLine.hasSwitch('user-data-dir')) {
 }
 const { showUpdatingWindow } = require('./updatingWindow.js');
 const { createSecureStore } = require('./secureStore.js');
+const { createOracle } = require('./oracle.js');
 const { connectToServer } = require('./ssh/connectWindow.js');
 
 const IS_WIN = process.platform === 'win32';
@@ -481,6 +482,19 @@ function handle(channel, fn) {
 
 handle('desktop:secure-get', (name) => secure().get(name));
 handle('desktop:secure-set', (name, value) => secure().set(name, value));
+
+// Oracle connections for the SQL workspace: kept here with their passwords
+// (a store of their own: secure-get can't read it); the page gets ORDS's answers.
+let oracleConnections = null;
+const oracle = () =>
+  (oracleConnections ??= createOracle({
+    store: createSecureStore({ safeStorage, dir: app.getPath('userData'), file: 'oracle-connections.json' }),
+    fetch: (url, init) => net.fetch(url, init),
+  }));
+handle('desktop:oracle-list', () => oracle().list());
+handle('desktop:oracle-save', (fields) => oracle().save(fields));
+handle('desktop:oracle-remove', (id) => oracle().remove(id));
+handle('desktop:oracle-run', (id, body) => oracle().run(id, body));
 
 handle('desktop:info', () => ({
   platform: process.platform,

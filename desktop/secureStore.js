@@ -13,8 +13,8 @@ const path = require('path');
 const NAME = /^[A-Za-z0-9._:-]{1,120}$/;
 const MAX_VALUE = 32 * 1024;
 
-function createSecureStore({ safeStorage, dir }) {
-  const file = path.join(dir, 'secure-values.json');
+function createSecureStore({ safeStorage, dir, file: fileName = 'secure-values.json' }) {
+  const file = path.join(dir, fileName);
   const read = () => {
     try {
       return JSON.parse(fs.readFileSync(file, 'utf8')) || {};

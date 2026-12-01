@@ -10,8 +10,16 @@ import Security
 // Only the page with the session token can reach it (LocalServer checks the
 // token, host and origin). Names are checked and values are limited in size.
 final class SecureStore {
-    private let service = "app.tandem.secure"
+    private let service: String
+    private let fileName: String
     static let maxValue = 32 * 1024
+
+    /// `service` and `file` keep another set of values apart (Oracle passwords:
+    /// OracleConnections.swift), out of reach of /api/secure.
+    init(service: String = "app.tandem.secure", file: String = "secure-values.json") {
+        self.service = service
+        self.fileName = file
+    }
 
     static func check(name: String) throws {
         let ok = !name.isEmpty && name.count <= 120
@@ -63,7 +71,7 @@ final class SecureStore {
 
     private var fallbackURL: URL? {
         guard let dir = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return nil }
-        return dir.appendingPathComponent("secure-values.json")
+        return dir.appendingPathComponent(fileName)
     }
 
     private var fallback: [String: String] {

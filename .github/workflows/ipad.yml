@@ -55,6 +55,8 @@ jobs:
           python ipad/fetch_pyodide.py build/pyodide
       - name: Cowork sync unit tests (merge by revision)
         run: npm run -s test:cowork-merge
+      - name: SQL unit tests (Oracle-style SQL on SQLite, Oracle through ORDS)
+        run: npm run -s test:sql
 
       - name: Browsers
         run: |

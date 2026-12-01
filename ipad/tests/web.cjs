@@ -9,6 +9,8 @@
 
 const playwright = require('playwright');
 const http = require('node:http');
+const path = require('node:path');
+const { ORACLE_LAB, checkOracle } = require(path.join(__dirname, '..', '..', 'packaging', 'oracle-flow.cjs'));
 
 const [base, engine = 'chromium'] = process.argv.slice(2);
 let currentPage = null; // for the failure report
@@ -47,6 +49,9 @@ function fakeAnthropic() {
 
 (async () => {
   const fake = await fakeAnthropic();
+  // A stand-in for Oracle's ORDS REST-Enabled SQL, for the SQL workspace's Oracle connections.
+  const { startMockOrds } = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', '..', 'packaging', 'mock-ords.mjs')).href);
+  const ords = await startMockOrds();
   const browser = await playwright[engine].launch();
   const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
   currentPage = page;
@@ -95,6 +100,7 @@ function fakeAnthropic() {
     nbformat_minor: 5,
   }));
   await put('complete.py', "clean = ' Python '.strip()\n");
+  await put('lab.sql', ORACLE_LAB);
   await put('q.sql', "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);\nINSERT INTO notes (body) VALUES ('hi'), ('there');\nSELECT count(*) AS n FROM notes;\n");
   await put('readdb.py', "import sqlite3\nc = sqlite3.connect('practice.db')\nprint('students', c.execute('select count(*) from students').fetchone()[0], 'notes', c.execute('select count(*) from notes').fetchone()[0])\n");
   await put('readcsv.py', "import csv\nrows = list(csv.reader(open('data.csv')))\nprint('rows', len(rows), rows[1])\n");
@@ -339,6 +345,19 @@ function fakeAnthropic() {
   }
   check(dbOut.includes('students 12 notes 2'), `SQL: Python's sqlite3 reads the saved database (output: ${JSON.stringify(dbOut)})`);
 
+  // Oracle: the app keeps the connection (password in the Keychain) and sends the SQL.
+  await checkOracle(page, {
+    mock: ords,
+    check,
+    readSecret: async () => (await api('/api/secure?name=connections')).value,
+    listed: async () => (await api('/api/oracle/connections')).connections,
+  });
+  await api(`/api/oracle/connections?id=${(await api('/api/oracle/connections')).connections[0].id}`, 'DELETE');
+  check((await api('/api/oracle/connections')).connections.length === 0, 'Oracle: removing the connection forgets it');
+  await page.reload();
+  await page.locator('.runtime-status.tone-up').waitFor({ timeout: 120000 });
+  await page.getByRole('radio', { name: 'Python' }).click();
+
   // AI: the app adds the key; the page never sees it.
   await api('/api/ai/settings', 'PUT', { provider: 'anthropic', base_url: 'http://127.0.0.1:18092', api_key: KEY, model: 'claude-opus-5-5', activate: true });
   await page.reload();
@@ -357,6 +376,7 @@ function fakeAnthropic() {
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
   await browser.close();
   fake.server.close();
+  await ords.close();
   console.log('\nAll iPad checks passed.');
 })().catch(async (e) => {
   console.error('FAILED:', e.message.split('\n').slice(0, 3).join(' / '));
