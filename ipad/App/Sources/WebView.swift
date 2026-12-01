@@ -88,6 +88,7 @@ struct WebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             (webView as? TandemWebView)?.sendGeometry(force: true)
+            (webView as? TandemWebView)?.hideShortcutsBar()
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -103,11 +104,35 @@ final class TandemWebView: WKWebView {
     private var timer: Timer?
     private var pinned: NSKeyValueObservation?
 
+    private var keyboardObserver: NSObjectProtocol?
+
+    // iPadOS's Shortcuts bar (undo, redo, paste; with a hardware keyboard, the
+    // floating keyboard button by the text cursor and the input-mode pill in
+    // the corner) covers the code being edited. Tandem has its own undo and
+    // shortcuts, so its text fields show none: with no button groups, iPadOS
+    // shows no bar. The text field that has focus is WebKit's content view,
+    // so its groups are emptied too.
+    func hideShortcutsBar() {
+        var views: [UIView] = [self]
+        views += scrollView.subviews.filter { String(describing: type(of: $0)).hasPrefix("WKContent") }
+        for view in views {
+            view.inputAssistantItem.leadingBarButtonGroups = []
+            view.inputAssistantItem.trailingBarButtonGroups = []
+        }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         timer?.invalidate()
         timer = nil
         guard window != nil else { return }
+        hideShortcutsBar()
+        if keyboardObserver == nil {
+            // WebKit may set the bar up again when a field gets focus.
+            keyboardObserver = NotificationCenter.default.addObserver(
+                forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.hideShortcutsBar() }
+        }
         // The page fits itself to the window (and above the keyboard), so the
         // web view never scrolls it out of place.
         if pinned == nil {
