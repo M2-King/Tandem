@@ -1,4 +1,6 @@
+import CCitadelBcrypt
 import Citadel
+import CommonCrypto
 import Crypto
 import _CryptoExtras
 import Foundation
@@ -14,8 +16,12 @@ import NIOSSH
 //
 // RSA keys sign with SHA-256 (rsa-sha2-256), which every OpenSSH since 7.2
 // (2016) accepts: OpenSSH 8.8 and newer refuse the old SHA-1 signatures
-// (ssh-rsa), which are all Citadel makes. Only an RSA key with a passphrase
-// still signs with SHA-1 (Citadel decrypts it, its numbers stay inside).
+// (ssh-rsa), which are all Citadel makes.
+//
+// Keys with a passphrase (OpenSSH format) are opened here, not by Citadel:
+// bcrypt with any number of rounds (ssh-keygen in OpenSSH 9 uses 24, and
+// guides suggest -a 100; Citadel takes at most 17), then AES. A wrong
+// passphrase is told apart from a key Tandem can't read.
 // SwiftNIO SSH writes one name for the sign-in algorithm and the key's type,
 // so the key's type reads rsa-sha2-256 too; OpenSSH reads that as an RSA key
 // (checked against OpenSSH 9.6).
@@ -48,36 +54,29 @@ enum SSHKeys {
 
     static let unreadable = SSHFailure(message: "Tandem couldn't read that private key. It takes ed25519, ECDSA and RSA keys, in OpenSSH format (-----BEGIN OPENSSH PRIVATE KEY-----) or PEM (-----BEGIN RSA PRIVATE KEY-----).")
     static let wrongPassphrase = SSHFailure(message: "Tandem couldn't open that key: check its passphrase.")
+    static let needsPassphrase = SSHFailure(message: "That key has a passphrase: enter it under the key.")
     static let encryptedPEM = SSHFailure(message: "This PEM key has a passphrase, which Tandem on iPad can't open. Convert it to OpenSSH format with ssh-keygen -p -f <key> (keeping the passphrase or not), then use it again.")
 
     // MARK: OpenSSH format
 
     private static func openSSH(_ pem: KeyPEM, secret: Data?, username: String) throws -> Prepared {
-        let key = try OpenSSHKey(pem.body)
+        let key = try OpenSSHKey(pem.body).opened(passphrase: secret)
         switch key.type {
         case "ssh-ed25519":
-            guard let ed = try? Curve25519.Signing.PrivateKey(sshEd25519: pem.canonical, decryptionKey: secret) else {
-                throw key.encrypted ? wrongPassphrase : unreadable
-            }
-            return Prepared(method: .ed25519(username: username, privateKey: ed), refusalHint: nil)
+            return Prepared(method: .ed25519(username: username, privateKey: try key.ed25519()), refusalHint: nil)
 
         case "ssh-rsa":
-            if !key.encrypted, let rsa = try key.rsa() {
+            if let rsa = try key.rsa() {
                 return Prepared(method: .custom(OneKey(username: username, key: NIOSSHPrivateKey(custom: rsa))), refusalHint: nil)
             }
-            // With a passphrase: Citadel decrypts it, and signs with SHA-1 (ssh-rsa) only.
-            guard let sha1 = try? Insecure.RSA.PrivateKey(sshRsa: pem.canonical, decryptionKey: secret) else {
-                throw key.encrypted ? wrongPassphrase : unreadable
-            }
+            // A key CryptoKit won't take (a small one): Citadel's, which signs with SHA-1 (ssh-rsa) only.
+            guard let sha1 = try? Insecure.RSA.PrivateKey(sshRsa: pem.canonical, decryptionKey: secret) else { throw unreadable }
             return Prepared(
                 method: .rsa(username: username, privateKey: sha1),
-                refusalHint: "On iPad, an RSA key with a passphrase can only sign with SHA-1, which newer servers refuse. Remove its passphrase (ssh-keygen -p -f <key>) or use an ed25519 key."
+                refusalHint: "This RSA key can only sign with SHA-1 on iPad, which newer servers refuse. Use a 2048-bit or larger RSA key, or an ed25519 key."
             )
 
         case "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521":
-            guard !key.encrypted else {
-                throw SSHFailure(message: "Tandem on iPad can't open ECDSA keys that have a passphrase. Remove it (ssh-keygen -p -f <key>) or use an ed25519 key.")
-            }
             let d = try key.ecdsaScalar()
             switch key.type {
             case "ecdsa-sha2-nistp256":
@@ -254,26 +253,106 @@ struct KeyPEM {
 struct OpenSSHKey {
     let type: String
     let encrypted: Bool
+    private let cipher: String
+    private let kdf: String
+    private let kdfOptions: Data
     private let privateSection: Data
 
     init(_ body: Data) throws {
         var r = SSHReader(body)
         guard r.bytes(15) == Data("openssh-key-v1\0".utf8),
-              let cipher = r.string(), r.string() != nil, r.string() != nil,
+              let cipher = r.string().flatMap({ String(data: $0, encoding: .utf8) }),
+              let kdf = r.string().flatMap({ String(data: $0, encoding: .utf8) }),
+              let kdfOptions = r.string(),
               let count = r.uint32(), count == 1,
               let publicBlob = r.string(), let privateSection = r.string() else { throw SSHKeys.unreadable }
         var p = SSHReader(publicBlob)
         guard let type = p.string().flatMap({ String(data: $0, encoding: .utf8) }) else { throw SSHKeys.unreadable }
+        self.init(type: type, cipher: cipher, kdf: kdf, kdfOptions: kdfOptions, privateSection: privateSection)
+    }
+
+    private init(type: String, cipher: String, kdf: String, kdfOptions: Data, privateSection: Data) {
         self.type = type
-        self.encrypted = String(data: cipher, encoding: .utf8) != "none"
+        self.encrypted = cipher != "none"
+        self.cipher = cipher
+        self.kdf = kdf
+        self.kdfOptions = kdfOptions
         self.privateSection = privateSection
     }
 
-    // After the two check numbers and the key's type, unencrypted keys only.
+    // MARK: the passphrase
+
+    // The key with its private part decrypted; a key without a passphrase as it is.
+    func opened(passphrase: Data?) throws -> OpenSSHKey {
+        guard encrypted else { return self }
+        guard let passphrase, !passphrase.isEmpty else { throw SSHKeys.needsPassphrase }
+        guard kdf == "bcrypt" else { throw SSHFailure(message: "Tandem on iPad can't open a key protected with \(kdf).") }
+        let ciphers: [String: (keyLength: Int, mode: CCMode)] = [
+            "aes256-ctr": (32, CCMode(kCCModeCTR)), "aes192-ctr": (24, CCMode(kCCModeCTR)), "aes128-ctr": (16, CCMode(kCCModeCTR)),
+            "aes256-cbc": (32, CCMode(kCCModeCBC)), "aes192-cbc": (24, CCMode(kCCModeCBC)), "aes128-cbc": (16, CCMode(kCCModeCBC)),
+        ]
+        guard let spec = ciphers[cipher] else {
+            throw SSHFailure(message: "Tandem on iPad can't open a key encrypted with \(cipher). Save it again with ssh-keygen -p -f <key> (that uses aes256-ctr), then use it again.")
+        }
+        let keyLength = spec.keyLength
+        let mode = spec.mode
+        var options = SSHReader(kdfOptions)
+        guard let salt = options.string(), let rounds = options.uint32(), rounds > 0 else { throw SSHKeys.unreadable }
+        let derived = try Self.bcryptPBKDF(passphrase, salt: salt, length: keyLength + 16, rounds: rounds)
+        let plain = try Self.aesDecrypt(privateSection, mode: mode, key: Array(derived[..<keyLength]), iv: Array(derived[keyLength...]))
+        // The two check numbers are the same only with the right passphrase.
+        var check = SSHReader(plain)
+        guard let a = check.uint32(), let b = check.uint32(), a == b else { throw SSHKeys.wrongPassphrase }
+        return OpenSSHKey(type: type, cipher: "none", kdf: "none", kdfOptions: Data(), privateSection: plain)
+    }
+
+    // bcrypt_pbkdf (OpenSSH), Citadel's C code (checked against the reference), with SHA-512 from CryptoKit.
+    private static func bcryptPBKDF(_ passphrase: Data, salt: Data, length: Int, rounds: UInt32) throws -> [UInt8] {
+        citadel_set_crypto_hash_sha512 { out, input, count in
+            guard let out else { return }
+            let digest = SHA512.hash(data: UnsafeRawBufferPointer(start: input, count: Int(count)))
+            for (i, byte) in digest.enumerated() { out[i] = byte }
+        }
+        let pass = [UInt8](passphrase)
+        let saltBytes = [UInt8](salt)
+        var key = [UInt8](repeating: 0, count: length)
+        guard citadel_bcrypt_pbkdf(pass, pass.count, saltBytes, saltBytes.count, &key, length, rounds) == 0 else { throw SSHKeys.unreadable }
+        return key
+    }
+
+    private static func aesDecrypt(_ data: Data, mode: CCMode, key: [UInt8], iv: [UInt8]) throws -> Data {
+        var cryptor: CCCryptorRef?
+        let options = mode == CCMode(kCCModeCTR) ? CCModeOptions(kCCModeOptionCTR_BE) : CCModeOptions(0)
+        guard CCCryptorCreateWithMode(CCOperation(kCCDecrypt), mode, CCAlgorithm(kCCAlgorithmAES), CCPadding(ccNoPadding),
+                                      iv, key, key.count, nil, 0, 0, options, &cryptor) == CCCryptorStatus(kCCSuccess),
+              let cryptor else { throw SSHKeys.unreadable }
+        defer { CCCryptorRelease(cryptor) }
+        let input = [UInt8](data)
+        var output = [UInt8](repeating: 0, count: input.count)
+        var moved = 0
+        guard CCCryptorUpdate(cryptor, input, input.count, &output, output.count, &moved) == CCCryptorStatus(kCCSuccess),
+              moved == input.count else { throw SSHKeys.unreadable }
+        return Data(output)
+    }
+
+    // MARK: the key's numbers (after opened())
+
+    // After the two check numbers and the key's type.
     private func fields() throws -> SSHReader {
+        if encrypted { throw SSHKeys.needsPassphrase }
         var r = SSHReader(privateSection)
         guard let a = r.uint32(), let b = r.uint32(), a == b, r.string() != nil else { throw SSHKeys.unreadable }
         return r
+    }
+
+    // ssh-ed25519: the public key (32 bytes), then the private key: its 32-byte seed, then the public key again.
+    func ed25519() throws -> Curve25519.Signing.PrivateKey {
+        var r = try fields()
+        guard let publicKey = r.string(), publicKey.count == 32,
+              let privateKey = r.string(), privateKey.count == 64, Data(privateKey.suffix(32)) == publicKey,
+              let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: Data(privateKey.prefix(32))),
+              key.publicKey.rawRepresentation == publicKey else { throw SSHKeys.unreadable }
+        return key
     }
 
     // ssh-rsa: n, e, d, iqmp, p, q.

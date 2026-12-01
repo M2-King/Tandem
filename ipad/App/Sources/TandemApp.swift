@@ -138,7 +138,7 @@ final class AppHost: ObservableObject {
     }
 
     // CI only (the simulator): connect to the test server named in
-    // TANDEM_SSH_TEST (base64 JSON: host, port, user, folder, key, fingerprint),
+    // TANDEM_SSH_TEST (base64 JSON: host, port, user, folder, key, passphrase, fingerprint),
     // trusting only that host key, as if someone had used the sheet.
     private func connectForTests() {
         #if targetEnvironment(simulator)
@@ -151,7 +151,7 @@ final class AppHost: ObservableObject {
         Task {
             do {
                 let session = try await SSHSession.connect(
-                    server: server, auth: .key(text: key, passphrase: nil), known: KnownHosts(),
+                    server: server, auth: .key(text: key, passphrase: test["passphrase"] as? String), known: KnownHosts(),
                     confirm: { info in info.fingerprint == expected },
                     progress: { Self.testLog($0) }
                 )
