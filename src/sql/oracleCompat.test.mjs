@@ -52,6 +52,16 @@ test('dates: TO_DATE, TO_CHAR, ADD_MONTHS, MONTHS_BETWEEN, LAST_DAY, TRUNC, EXTR
   assert.equal(one(db, "SELECT TO_CHAR(SYSDATE, 'YYYY') FROM dual;"), String(new Date().getFullYear()));
 });
 
+test("Oracle's date text ('15-MAR-25') is a date", () => {
+  const db = fresh();
+  run(db, "CREATE TABLE d (x DATE);\nINSERT INTO d VALUES ('15-MAR-2025');\nINSERT INTO d VALUES ('01-jan-99');\nINSERT INTO d VALUES (TO_DATE('2024-12-31', 'YYYY-MM-DD'));");
+  assert.deepEqual(run(db, 'SELECT x FROM d ORDER BY x;').results[0].rows, [['1999-01-01'], ['2024-12-31'], ['2025-03-15']]);
+  assert.equal(one(db, "SELECT COUNT(*) FROM d WHERE x > '01-JAN-2024';"), 2);
+  assert.equal(one(db, "SELECT TO_CHAR(x, 'DD-MON-YYYY') FROM d WHERE x = '15-MAR-25';"), '15-MAR-2025');
+  assert.equal(one(db, "SELECT TO_CHAR('20-FEB-2024', 'YYYY') FROM dual;"), '2024');
+  assert.equal(one(db, "SELECT 'MAR-15' || '-x' FROM dual;"), 'MAR-15-x', 'other text is left alone');
+});
+
 test('numbers and text: TO_CHAR, MOD, TRUNC, NVL, NVL2, DECODE, INITCAP, LPAD, INSTR, SUBSTR, GREATEST', () => {
   const db = fresh();
   assert.equal(one(db, "SELECT TO_CHAR(1234.5, '9,999.99') FROM dual;"), ' 1,234.50');
@@ -99,11 +109,13 @@ SELECT stud_id FROM student MINUS SELECT stud_id FROM enrol;
 ROLLBACK;
 `;
   const { results, changed } = run(db, script);
-  const errors = results.filter((r) => r.error);
-  // The first run: the two tables aren't there yet; as in Oracle, the script carries on.
-  assert.equal(errors.length, 2, JSON.stringify(errors));
-  assert.match(errors[0].error, /no such table: enrol/);
-  assert.equal(errors[0].line, 2);
+  // The first run: the two tables aren't there yet: a note each (not an error), and the script carries on.
+  assert.deepEqual(results.filter((r) => r.error), []);
+  const notes = results.filter((r) => r.note);
+  assert.equal(notes.length, 2, JSON.stringify(results.slice(0, 3)));
+  assert.match(notes[0].message, /^enrol isn’t there yet: nothing to drop/);
+  assert.equal(notes[0].line, 2);
+  assert.equal(notes[0].sql, 'DROP TABLE enrol;');
   assert.ok(changed);
   const desc = results.find((r) => r.columns?.[0] === 'Name');
   assert.equal(desc.sql, 'DESC student');

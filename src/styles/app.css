@@ -4618,6 +4618,10 @@ html[data-shell='ipad'][data-windowed='true'] .toolbar {
 .sql-done svg {
   color: var(--success);
 }
+.sql-note,
+.sql-note svg {
+  color: var(--text-muted);
+}
 .sql-message,
 .sql-detail pre {
   margin: 0;

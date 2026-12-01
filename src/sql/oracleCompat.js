@@ -49,7 +49,7 @@ function describe(name) {
 export function shownSql(sql) {
   const desc = /\/\*tandem:desc (.+?)\*\//.exec(sql);
   if (desc) return `DESC ${desc[1]}`;
-  return sql.replace(CASCADE_MARK, '').trim();
+  return sql.replace(/\s*\/\*tandem:cascade\*\//, '').trim();
 }
 
 // Rewrites in a piece of code (no strings, quoted names or comments in it).
@@ -145,7 +145,7 @@ export function translate(sql) {
     } else if (c === "'" || c === '"') {
       flush(c === "'");
       const end = closeQuote(sql, i);
-      out += sql.slice(i, end);
+      out += c === "'" ? oracleDateLiteral(sql.slice(i, end)) : sql.slice(i, end);
       i = end;
       atStart = false;
     } else if (/\s/.test(c)) {
@@ -215,10 +215,29 @@ const DAYS = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 
 const pad = (n, width = 2) => String(n).padStart(width, '0');
 
 // 'YYYY-MM-DD[ HH:MM:SS]' (or with a T) → a UTC Date standing for that wall-clock time.
+// Oracle's usual date text, DD-MON-RR or DD-MON-YYYY ('15-MAR-25', '15-MAR-2025'), as a UTC Date.
+const ORACLE_DAY = /^\s*(\d{1,2})-(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)-(\d{2}|\d{4})\s*$/i;
+function oracleDay(text) {
+  const m = ORACLE_DAY.exec(text);
+  if (!m) return null;
+  const y = m[3].length === 2 ? (+m[3] >= 50 ? 1900 : 2000) + +m[3] : +m[3];
+  const month = MONTHS.findIndex((name) => name.startsWith(m[2].toUpperCase()));
+  const d = new Date(Date.UTC(y, month, +m[1]));
+  return d.getUTCDate() === +m[1] ? d : null;
+}
+
+// '15-MAR-2025' in the SQL: Oracle turns it into a date where a date is
+// needed (an insert into a DATE column, a comparison with one). Here it
+// becomes '2025-03-15', so it sorts, compares and formats as a date.
+export function oracleDateLiteral(literal) {
+  const d = oracleDay(literal.slice(1, -1));
+  return d ? `'${dateText(d, false)}'` : literal;
+}
+
 function parseDate(value) {
   if (value === null || value === undefined) return null;
   const m = /^\s*(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?\s*Z?\s*$/i.exec(String(value));
-  if (!m) return null;
+  if (!m) return oracleDay(String(value));
   const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)));
   return Number.isNaN(d.getTime()) ? null : d;
 }

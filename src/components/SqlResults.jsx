@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, Loader2, AlertCircle, CheckCircle2, Square, RotateCcw, Copy } from 'lucide-react';
+import { X, Loader2, AlertCircle, CheckCircle2, Info, Square, RotateCcw, Copy } from 'lucide-react';
 import IconButton from './IconButton.jsx';
 
 // SQL workspace, bottom: what each statement of the last run returned, and
@@ -127,6 +127,10 @@ function Statement({ result, index, onCopied }) {
         )
       ) : result.message && result.message.includes('\n') ? (
         <pre className="sql-message mono">{result.message}</pre>
+      ) : result.note ? (
+        <p className="sql-done sql-note">
+          <Info size={14} aria-hidden="true" /> {result.message}
+        </p>
       ) : (
         <p className="sql-done">
           <CheckCircle2 size={14} aria-hidden="true" />{' '}

@@ -80,6 +80,7 @@ With a `.db` file chosen in Database (or the practice database), Tandem rewrites
 | `MINUS` | `EXCEPT` |
 | `FETCH FIRST n ROWS ONLY`, `OFFSET m ROWS FETCH NEXT n ROWS ONLY` | `LIMIT n [OFFSET m]` |
 | `DATE '2024-01-31'` | `'2024-01-31'` |
+| `'15-MAR-2025'`, `'15-MAR-25'` (Oracle's usual date text) | `'2025-03-15'`, so it sorts, compares and formats as a date |
 | `EXTRACT(YEAR FROM d)` | the year of `d` |
 | `SET …`, `SPOOL`, `PROMPT`, `COLUMN …`, `ALTER SESSION …;`, a `/` line | left out |
 | `COMMIT`, `ROLLBACK` | a note: SQLite saved each statement as it ran, so there's nothing to roll back |
@@ -89,7 +90,7 @@ Oracle's functions are there too:
 - **Dates**: `TO_DATE`, `TO_CHAR` (dates and numbers, with Oracle's format models such as `'DD-MON-YYYY'`, `'fmDay'`, `'HH24:MI'`, `'9,999.99'`), `ADD_MONTHS`, `MONTHS_BETWEEN`, `LAST_DAY`, `TRUNC` (dates and numbers).
 - **Text and numbers**: `TO_NUMBER`, `NVL`, `NVL2`, `DECODE`, `MOD`, `INITCAP`, `LPAD`, `RPAD`, `INSTR` (3 and 4 arguments), `SUBSTR` (Oracle's: position 0 counts as 1), `GREATEST` and `LEAST`.
 
-As in Oracle, a script carries on after a `DROP` of a table that isn't there yet. Any other error stops the run at that statement.
+A script that starts by dropping its tables works on the first run too: a `DROP` of a table that isn't there yet shows a grey note ("isn't there yet: nothing to drop"; Oracle reports ORA-00942 there) and the script carries on. Any other error stops the run at that statement.
 
 **Not the same as Oracle**, because SQLite is a different database:
 

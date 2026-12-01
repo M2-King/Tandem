@@ -38,7 +38,15 @@ export function prepareDatabase(db) {
   addFunctions(db);
 }
 
-// keepGoing: carry on after every error (as ORDS does; packaging/mock-ords.mjs).
+// A DROP of something that isn't there yet: what the note says instead of an error.
+function nothingToDrop(message) {
+  const m = /^no such (table|view|index|trigger): (?:main\.)?(.+)$/i.exec(message);
+  if (!m) return null;
+  return `${m[2]} isn’t there yet: nothing to drop. (Oracle reports ORA-00942 here and carries on.)`;
+}
+
+// keepGoing: carry on after every error, and report a DROP of a table that
+// isn't there as the error it is (as ORDS does; packaging/mock-ords.mjs).
 export function run(db, source, { keepGoing = false } = {}) {
   const sql = translate(source);
   const results = [];
@@ -71,7 +79,9 @@ export function run(db, source, { keepGoing = false } = {}) {
           next = iterator.next();
         } catch (e) {
           // SQLite couldn't read the statement: carry on after it only for a DROP.
-          fail(e);
+          const note = !keepGoing && isDrop(text) ? nothingToDrop(String(e?.message || e)) : null;
+          if (note) results.push({ sql: shownSql(text), line, columns: [], rows: [], total: 0, modified: 0, message: note, note: true, ms: 0 });
+          else fail(e);
           const end = statementEnd(sql, start);
           if ((keepGoing || isDrop(text)) && end > 0) restart = end;
           break;
