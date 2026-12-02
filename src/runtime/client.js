@@ -19,7 +19,8 @@ export class RuntimeClient {
     this.retry = 0;
     this.resume = false;
     this.pinger = null;
-    this.latency = null; // ms, the last ping's round trip
+    this.latency = null; // ms, the round trip (the middle of the last three pings)
+    this.samples = [];
     this.latencyListeners = new Set();
     // On iPad there is no runtime process to connect to: Python runs in the page.
     if (socket) this.connect();
@@ -59,8 +60,12 @@ export class RuntimeClient {
       clearInterval(this.pinger);
       const ping = () => this.send({ type: 'ping', t: performance.now() });
       this.pinger = setInterval(ping, 25000);
+      this.samples = [];
       this.setState('connected');
-      ping();
+      // The first readings once the page has done loading (its first requests
+      // keep the connection busy, which isn't the network's round trip).
+      setTimeout(ping, 2000);
+      setTimeout(ping, 6000);
     };
     socket.onmessage = (e) => {
       let event;
@@ -71,7 +76,10 @@ export class RuntimeClient {
       }
       if (event.type === 'hello') this.resume = !!event.resume;
       if (event.type === 'pong' && typeof event.t === 'number') {
-        this.latency = Math.max(0, Math.round(performance.now() - event.t));
+        // The middle of the last three readings: one slow moment doesn't count.
+        this.samples = [...(this.samples || []).slice(-2), Math.max(0, Math.round(performance.now() - event.t))];
+        const sorted = [...this.samples].sort((a, b) => a - b);
+        this.latency = sorted.length === 3 ? sorted[1] : sorted[0];
         this.latencyListeners.forEach((fn) => fn(this.latency));
       }
       this.listeners.forEach((fn) => fn(event));
