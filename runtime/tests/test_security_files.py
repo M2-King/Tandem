@@ -176,3 +176,21 @@ def test_the_system_python_a_runtime_venv_was_made_from_is_usable(monkeypatch, t
     assert interpreters.is_runtime_python(own)
     assert interpreters.is_runtime_python(env / "bin" / "python3")
     assert not interpreters.is_runtime_python(own.resolve())  # the system python it points to
+
+
+def test_a_file_another_program_holds_is_listed_and_read_as_unreadable(client: TestClient, project, monkeypatch):
+    # Windows: a .csv or .xlsx open in Excel can't be read (PermissionError). The
+    # project still opens: that file is in the list, and reading it says why.
+    (project / "grades.csv").write_text("name,grade\nA,90\n")
+    real = Path.read_bytes
+
+    def locked(self):
+        if self.name == "grades.csv":
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", locked)
+    assert "grades.csv" in [f["path"] for f in client.get("/api/files").json()["files"]]
+    r = client.get("/api/file", params={"path": "grades.csv"})
+    assert r.status_code == 200
+    assert r.json()["text"] is None and r.json()["reason"] == "locked"

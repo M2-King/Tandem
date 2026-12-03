@@ -41,6 +41,9 @@ const WHY_UNREADABLE = {
   'too-large': 'it is too large to edit here',
   binary: 'it isn’t a text file',
   'not-utf8': 'it isn’t UTF-8 text',
+  locked: 'another program has it open, or it may not be read',
+  unreadable: 'it couldn’t be read (if it is in OneDrive, it may be online only)',
+  error: 'it couldn’t be read',
 };
 
 // A file the desktop app was asked to open ("Open with Tandem"), once.
@@ -74,9 +77,11 @@ export function useDiskWorkspace(onSave, backend, { notify } = {}) {
       const list = await backend.listFiles();
       const loaded = {};
       const skipped = {};
+      // One file that can't be read doesn't stop the project from opening: it
+      // stays in the list, as one Tandem can't show.
       await Promise.all(
         list.map(async ({ path }) => {
-          const file = await backend.readFile(path);
+          const file = await backend.readFile(path).catch(() => ({ text: null, reason: 'error' }));
           if (file.text == null) skipped[path] = file.reason;
           else {
             loaded[path] = file.text;
@@ -108,9 +113,11 @@ export function useDiskWorkspace(onSave, backend, { notify } = {}) {
       setUi({ openTabs, activePath, breakpoints: saved?.breakpoints || {} });
     } catch (e) {
       setLoadError(e.message);
+      notify?.(`Couldn't load the project's files: ${e.message}`, { label: 'Try again', onClick: () => load() });
     } finally {
       setLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend]);
 
   useEffect(() => {

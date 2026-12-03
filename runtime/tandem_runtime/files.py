@@ -66,10 +66,17 @@ class ProjectFiles:
         path = self.resolve(rel)
         if not path.is_file():
             raise FileError(f"{rel} doesn't exist.")
-        size = path.stat().st_size
-        if size > (MAX_NOTEBOOK_BYTES if path.suffix == ".ipynb" else MAX_TEXT_BYTES):
-            return {"path": rel, "text": None, "reason": "too-large", "size": size}
-        data = path.read_bytes()
+        try:
+            size = path.stat().st_size
+            if size > (MAX_NOTEBOOK_BYTES if path.suffix == ".ipynb" else MAX_TEXT_BYTES):
+                return {"path": rel, "text": None, "reason": "too-large", "size": size}
+            data = path.read_bytes()
+        except PermissionError:
+            # Windows: open with a lock in another program (Excel, Word), or not allowed.
+            return {"path": rel, "text": None, "reason": "locked", "size": None}
+        except OSError as exc:
+            # e.g. a OneDrive file that is only online and couldn't be downloaded.
+            return {"path": rel, "text": None, "reason": "unreadable", "detail": str(exc), "size": None}
         if b"\x00" in data[:8192]:
             return {"path": rel, "text": None, "reason": "binary", "size": size}
         try:
