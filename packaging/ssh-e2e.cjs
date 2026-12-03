@@ -99,11 +99,13 @@ async function deviceProject(w, timeout) {
   if (!(await w.locator('.runtime-status').count())) await w.evaluate(() => { window.location.hash = '#/device'; });
   await w.locator(DEVICE_READY).first().waitFor({ timeout });
 }
-// On a small screen Tandem folds the file list away; this opens it.
+// On a small screen Tandem folds the file list away; this opens it. Folded,
+// the list is moved off to the side and inert: its file names still count as
+// "visible" to Playwright, so the list's own state says whether it is open.
 async function showFiles(w) {
-  await w.locator('[role=treeitem]:visible, button[aria-label="Show files"]:visible').first().waitFor({ timeout: 30000 });
-  if (!(await w.locator('[role=treeitem]:visible').count())) await w.locator('button[aria-label="Show files"]:visible').first().click();
-  await w.locator('[role=treeitem]:visible').first().waitFor({ timeout: 10000 });
+  await w.locator('aside.sidebar').first().waitFor({ state: 'attached', timeout: 30000 });
+  if (!(await w.locator('aside.sidebar.is-open').count())) await w.locator('button[aria-label="Show files"]:visible').first().click();
+  await w.locator('aside.sidebar.is-open [role=treeitem]').first().waitFor({ timeout: 10000 });
 }
 // …and folds it away again (on a small screen it covers the editor).
 async function hideFiles(w) {

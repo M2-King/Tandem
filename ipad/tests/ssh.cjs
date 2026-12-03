@@ -50,8 +50,14 @@ const check = (ok, msg) => {
   check(true, `the server's Python: ${(await page.locator('.runtime-status').innerText()).trim()}`);
 
   // The file list can be folded away (portrait, small windows); open it first.
-  await page.locator('[role=treeitem]:visible, button[aria-label="Show files"]:visible').first().waitFor({ timeout: 30000 });
-  if (!(await page.locator('[role=treeitem]:visible').count())) await page.locator('button[aria-label="Show files"]:visible').first().click();
+  // Folded, it is moved aside and inert, its names still "visible" to
+  // Playwright: the list's own state says whether it is open.
+  const showFiles = async () => {
+    await page.locator('aside.sidebar').first().waitFor({ state: 'attached', timeout: 30000 });
+    if (!(await page.locator('aside.sidebar.is-open').count())) await page.locator('button[aria-label="Show files"]:visible').first().click();
+    await page.locator('aside.sidebar.is-open [role=treeitem]').first().waitFor({ timeout: 10000 });
+  };
+  await showFiles();
   await page.getByRole('treeitem', { name: 'main.py' }).click();
   if (await page.locator('.scrim:visible').count()) await page.keyboard.press('Escape');
   await page.locator('.run-control .split-main').click();
@@ -82,7 +88,7 @@ const check = (ok, msg) => {
   await page.evaluate(() => {
     window.__beforeDrop = true;
   });
-  if (!(await page.locator('[role=treeitem]:visible').count())) await page.locator('button[aria-label="Show files"]:visible').first().click();
+  await showFiles();
   await page.getByRole('treeitem', { name: 'drop.py' }).click();
   if (await page.locator('.scrim:visible').count()) await page.keyboard.press('Escape');
   await page.locator('.run-control .split-main').click();
