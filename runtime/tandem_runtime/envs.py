@@ -206,15 +206,21 @@ def project_envs(root: Path) -> list[dict]:
     return out
 
 
-def environments(root: Path, current: Path | None, source: str) -> dict:
-    """Everything the environment menu shows."""
+def environments(root: Path, current: Path | None, source: str, everywhere: Path | None = None) -> dict:
+    """Everything the environment menu shows. everywhere: Tandem's environment
+    for all projects, if it has been set up (for a device project's menu)."""
     saved = load_settings(root).get("python")
-    return {
+    out = {
         "current": {**describe(current), "source": source} if current else None,
         "selected": saved,
         "project": project_envs(root),
         "interpreters": interpreters(),
+        "everywhere": None,
     }
+    if everywhere:
+        info = describe(everywhere)
+        out["everywhere"] = {"path": str(everywhere), "version": info.get("version")} if info.get("ok") else None
+    return out
 
 
 def select(root: Path, python: str | None) -> None:
@@ -281,7 +287,8 @@ def can_install_into(python: Path) -> tuple[bool, str | None]:
     if (prefix / "conda-meta").is_dir():
         return True, None
     return False, ("This is a system Python installation. Tandem doesn't install packages into it, so other programs "
-                   "on this computer aren't affected. Create an environment for this project first.")
+                   "on this computer aren't affected. Set up one environment for all your projects (once), or one "
+                   "for this project only.")
 
 
 def installed_packages(python: Path) -> list[dict]:

@@ -13,16 +13,22 @@ export function safeFileName(name) {
 }
 
 // data.csv → data (2).csv, data (3).csv, … when the name is taken.
-export function uniqueFileName(name, taken) {
-  if (!taken.has(name)) return name;
+// `taken` holds lower-case names when the file system ignores case (Windows,
+// macOS): Data.csv and data.csv are then the same file.
+export function uniqueFileName(name, taken, { ignoreCase = false } = {}) {
+  const has = (n) => taken.has(ignoreCase ? n.toLowerCase() : n);
+  if (!has(name)) return name;
   const dot = name.lastIndexOf('.');
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const ext = dot > 0 ? name.slice(dot) : '';
   for (let n = 2; ; n++) {
     const candidate = `${stem} (${n})${ext}`;
-    if (!taken.has(candidate)) return candidate;
+    if (!has(candidate)) return candidate;
   }
 }
+
+// Windows and macOS file systems ignore case by default.
+const IGNORE_CASE = typeof navigator !== 'undefined' && /Win|Mac/i.test(navigator.platform || navigator.userAgent || '');
 
 // The project on disk, through the local runtime. Same shape as
 // useWorkspace (files, openTabs, activePath, breakpoints, …) so the editor,
@@ -164,10 +170,14 @@ export function useDiskWorkspace(onSave, backend, { notify } = {}) {
 
   // Files brought in from elsewhere (Add files…, drag and drop): any kind,
   // copied into the project folder. A taken name gets " (2)"; nothing is
-  // overwritten. The first readable one opens.
+  // overwritten. The first readable one opens. A name the folder already has
+  // although the list doesn't show it (another case of the same name on
+  // Windows, a file the list left out) also gets " (2)": adding never fails
+  // over a name.
   const addFiles = useCallback(
     async (list) => {
-      const taken = new Set(orderRef.current);
+      const key = (n) => (IGNORE_CASE ? n.toLowerCase() : n);
+      const taken = new Set(orderRef.current.map(key));
       const added = [];
       const failed = [];
       for (const file of list) {
@@ -175,13 +185,21 @@ export function useDiskWorkspace(onSave, backend, { notify } = {}) {
           failed.push(`${file.name} is larger than 25 MB`);
           continue;
         }
-        const path = uniqueFileName(safeFileName(file.name), taken);
-        try {
-          await backend.uploadFile(path, await file.arrayBuffer());
-          taken.add(path);
-          added.push(path);
-        } catch (e) {
-          failed.push(`${file.name}: ${e.message}`);
+        const data = await file.arrayBuffer();
+        for (let attempt = 0; ; attempt++) {
+          const path = uniqueFileName(safeFileName(file.name), taken, { ignoreCase: IGNORE_CASE });
+          try {
+            await backend.uploadFile(path, data);
+            taken.add(key(path));
+            added.push(path);
+          } catch (e) {
+            if (/already exists/i.test(e.message) && attempt < 50) {
+              taken.add(key(path));
+              continue;
+            }
+            failed.push(`${file.name}: ${e.message}`);
+          }
+          break;
         }
       }
       const loaded = {};

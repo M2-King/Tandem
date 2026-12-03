@@ -13,9 +13,12 @@ import Dialog from './Dialog.jsx';
 const quote = (arg) => (/[\s"'&|<>^()]/.test(arg) ? `"${String(arg).replace(/"/g, '\\"')}"` : arg);
 export const commandText = (command) => command.map(quote).join(' ');
 
+// Tandem's environment for all projects (runtime/shared.py: everywhere()).
+const isEverywhere = (current) => /^Tandem's/.test(current?.source || '');
+
 const envLabel = (current) => {
   if (!current) return 'No Python';
-  const name = current.is_venv ? current.prefix.split(/[\\/]/).pop() : 'system';
+  const name = isEverywhere(current) ? 'Tandem’s, for all projects' : current.is_venv ? current.prefix.split(/[\\/]/).pop() : 'system';
   return `Python ${current.version} · ${name}`;
 };
 
@@ -71,7 +74,7 @@ function Approval({ preview, target, verb, onConfirm, onCancel }) {
   );
 }
 
-export default function EnvironmentDialog({ backend, initialTab = 'env', focusModule = null, runActive, onClose, onChanged }) {
+export default function EnvironmentDialog({ backend, initialTab = 'env', focusModule = null, runActive, onClose, onChanged, onSetUpEverywhere = null }) {
   const [tab, setTab] = useState(initialTab);
   const [info, setInfo] = useState(null);
   const [pkgs, setPkgs] = useState(null);
@@ -201,7 +204,48 @@ export default function EnvironmentDialog({ backend, initialTab = 'env', focusMo
       },
     });
 
-  const envTarget = current ? (current.is_venv ? current.prefix.split(/[\\/]/).pop() : current.path) : null;
+  const envTarget = current
+    ? isEverywhere(current)
+      ? 'Tandem’s environment for all projects'
+      : current.is_venv
+        ? current.prefix.split(/[\\/]/).pop()
+        : current.path
+    : null;
+
+  // One environment for every project without its own: made once (with
+  // numpy, pandas, matplotlib and ipykernel), then packages go there.
+  const [settingUp, setSettingUp] = useState(false);
+  const setUpEverywhere = async () => {
+    setSettingUp(true);
+    setError(null);
+    try {
+      await onSetUpEverywhere();
+      await loadEnvs();
+      setPkgs(null);
+      if (tab === 'packages') await loadPackages();
+      onChanged?.();
+    } finally {
+      setSettingUp(false);
+    }
+  };
+  const offerEverywhere = !!onSetUpEverywhere && !!info && !info.everywhere && !!current && !current.is_venv;
+  const everywhereOffer = offerEverywhere && (
+    <div className="callout env-everywhere">
+      <Package size={16} aria-hidden="true" />
+      <div className="callout-body">
+        <p className="callout-title">One Python environment for all your projects</p>
+        <p>
+          Tandem makes it once, with numpy, pandas, matplotlib and ipykernel. Every project without an environment of its own
+          then runs with it, and the packages you install are there for all of them.
+        </p>
+        <div className="callout-actions">
+          <button type="button" className="btn btn-primary btn-sm" onClick={setUpEverywhere} disabled={busy || settingUp || runActive}>
+            {settingUp ? <Loader2 size={14} className="spin" aria-hidden="true" /> : null} Set it up
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <Dialog title="Python environment" onClose={busy ? () => {} : onClose} className="dialog-ai dialog-env">
@@ -252,11 +296,22 @@ export default function EnvironmentDialog({ backend, initialTab = 'env', focusMo
 
         {tab === 'env' && info && !ipad && (
           <>
+            {everywhereOffer}
+            {isEverywhere(current) && (
+              <p className="field-hint env-everywhere-note">
+                This project uses Tandem’s environment for all projects: packages installed here are there for every project
+                without an environment of its own.
+              </p>
+            )}
             <div className="env-section" role="radiogroup" aria-label="Python for this project">
               <p className="env-section-title">Project environments</p>
               <button type="button" role="radio" aria-checked={!info.selected} className={`env-row ${!info.selected ? 'is-current' : ''}`} onClick={() => select(null)} disabled={busy || runActive}>
                 <span className="env-row-name">Automatic</span>
-                <span className="env-row-meta">The project’s .venv if there is one, otherwise the Python on PATH</span>
+                <span className="env-row-meta">
+                  {info.everywhere
+                    ? 'The project’s .venv if there is one, otherwise Tandem’s environment for all projects'
+                    : 'The project’s .venv if there is one, otherwise the Python on PATH'}
+                </span>
               </button>
               {info.project.map((e) => (
                 <button key={e.path} type="button" role="radio" aria-checked={info.selected === e.path} className={`env-row ${info.selected === e.path ? 'is-current' : ''}`} onClick={() => select(e.path)} disabled={busy || runActive}>
@@ -285,9 +340,10 @@ export default function EnvironmentDialog({ backend, initialTab = 'env', focusMo
             </div>
 
             <div className="env-section">
-              <p className="env-section-title">Create an environment</p>
+              <p className="env-section-title">Create an environment for this project only</p>
               <p className="field-hint">
-                A folder inside the project with its own packages. Installing there never changes the Python other programs use.
+                A folder inside the project with its own packages, when this project needs other versions than the rest. Installing
+                there never changes the Python other programs use.
               </p>
               <div className="env-create">
                 <label className="field">
@@ -354,8 +410,13 @@ export default function EnvironmentDialog({ backend, initialTab = 'env', focusMo
                   <p>{pkgs.reason}</p>
                   {!ipad && (
                     <div className="callout-actions">
+                      {offerEverywhere && (
+                        <button type="button" className="btn btn-primary btn-sm" onClick={setUpEverywhere} disabled={busy || settingUp || runActive}>
+                          {settingUp ? <Loader2 size={14} className="spin" aria-hidden="true" /> : null} Set up Python for all projects
+                        </button>
+                      )}
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => setTab('env')}>
-                        Create an environment
+                        {offerEverywhere ? 'For this project only…' : 'Create an environment'}
                       </button>
                     </div>
                   )}

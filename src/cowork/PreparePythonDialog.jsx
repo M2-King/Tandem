@@ -76,9 +76,13 @@ export default function PreparePythonDialog({ prep, onRetry, onSkip, onCancel })
         <div>
           <h2 className="dialog-title">{done ? 'All set' : prep.title}</h2>
           <p className="dialog-text prep-sub">
-            {done
-              ? 'This computer is ready for shared projects.'
-              : 'Shared projects run on each person’s own computer. Getting Python ready here, once.'}
+            {prep.note
+              ? done
+                ? prep.note.done
+                : prep.note.text
+              : done
+                ? 'This computer is ready for shared projects.'
+                : 'Shared projects run on each person’s own computer. Getting Python ready here, once.'}
           </p>
         </div>
       </div>

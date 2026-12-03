@@ -47,3 +47,35 @@ def test_reports_a_base_to_make_the_environment_from(tmp_path):
 def test_needs_the_session_token(tmp_path):
     with app_with_shared(tmp_path, None) as client:
         assert client.get("/api/shared/python", headers={"x-tandem-token": "wrong"}).status_code == 403
+
+
+# ---- Tandem's environment for all projects ----
+# Once set up (the Python chosen for shared projects, or <shared root>/.venv),
+# a project folder without an environment of its own runs with it: no new
+# environment for every folder. A project's own choice or .venv still wins.
+
+def test_a_project_without_its_own_environment_uses_tandems(tmp_path, python):
+    with app_with_shared(tmp_path, python) as client:
+        status = client.get("/api/status").json()
+        assert status["python"]["path"] == str(python)
+        assert status["python"]["source"] == "Tandem's Python for all projects"
+        envs = client.get("/api/envs").json()
+        assert envs["current"]["path"] == str(python)
+        assert envs["everywhere"]["path"] == str(python)
+        packages = client.get("/api/packages").json()
+        assert packages["python"]["path"] == str(python)
+
+
+def test_a_projects_own_choice_wins(tmp_path, python):
+    with app_with_shared(tmp_path, python) as client:
+        project = tmp_path / "project"
+        (project / ".tandem").mkdir()
+        (project / ".tandem" / "settings.json").write_text(json.dumps({"python": str(python)}))
+        assert client.get("/api/status").json()["python"]["source"] == "project setting"
+
+
+def test_without_tandems_environment_projects_use_the_python_on_path(tmp_path):
+    with app_with_shared(tmp_path, None) as client:
+        status = client.get("/api/status").json()
+        assert not status["python"]["source"].startswith("Tandem's")
+        assert client.get("/api/envs").json()["everywhere"] is None

@@ -20,7 +20,7 @@ import { applyGlass } from './lib/glass.js';
 import { useWorkspace } from './state/useWorkspace.js';
 import { requestedFile, useDiskWorkspace } from './state/useDiskWorkspace.js';
 import { useRuntimeStatus } from './state/useRuntimeStatus.js';
-import { IS_IPAD, IS_LOCAL, REMOTE, RUNTIME_CONFIG } from './runtime/config.js';
+import { IPAD_SHELL, IS_IPAD, IS_LOCAL, REMOTE, RUNTIME_CONFIG } from './runtime/config.js';
 import { SSH } from './runtime/sshBridge.js';
 import { setupIpadShell } from './runtime/ipadShell.js';
 import { createLocalBackend } from './runtime/localBackend.js';
@@ -202,6 +202,10 @@ export default function App() {
   const coworkExec = useExecution({ onSave, backend: coworkBackend, real: true });
   // Getting this computer ready to run shared projects ("Preparing Python").
   const pythonPrep = useSharedPython({ backend, enabled: !!cowork.live && IS_LOCAL });
+  // Tandem's Python environment for all projects on this computer (the one
+  // shared projects use): set up once from the environment dialog, then every
+  // project without an environment of its own runs with it.
+  const everywherePrep = useSharedPython({ backend, enabled: IS_LOCAL && !REMOTE && !IPAD_SHELL });
   const preparePython = (title = 'Preparing Python') => pythonPrep.ensure({ title });
   // A shared project's run that couldn't start for lack of Python: offer to prepare it.
   const coworkNotice = coworkExec.notice;
@@ -1667,6 +1671,19 @@ export default function App() {
             runtime.refresh();
             setSharedEnvTick((n) => n + 1);
           }}
+          onSetUpEverywhere={
+            envDialog.scope === 'shared' || REMOTE || IPAD_SHELL || !IS_LOCAL
+              ? null
+              : () =>
+                  everywherePrep.ensure({
+                    title: 'Setting up Python for all projects',
+                    ownEnv: true,
+                    note: {
+                      text: 'One environment, made once: every project without its own runs with it.',
+                      done: 'Projects without an environment of their own now run with it.',
+                    },
+                  })
+          }
         />
       )}
       {oracleDialog && (
@@ -1766,6 +1783,7 @@ export default function App() {
       )}
 
       <PreparePythonDialog prep={pythonPrep.state} onRetry={pythonPrep.retry} onSkip={pythonPrep.skip} onCancel={pythonPrep.cancel} />
+      <PreparePythonDialog prep={everywherePrep.state} onRetry={everywherePrep.retry} onSkip={everywherePrep.skip} onCancel={everywherePrep.cancel} />
 
       {trustAsk && (
         <Dialog title="Run shared code on this device" onClose={() => answerTrust(false)} className="dialog-confirm">

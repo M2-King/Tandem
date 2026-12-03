@@ -32,7 +32,13 @@ FALLBACK_MODELS = {"claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "clau
 
 SYSTEM = """You are the coding assistant inside Tandem, a Python editor with notebooks. The developer's code runs with their own Python on their computer, in the project's environment (for example its .venv); Tandem shows the output, charts, variables and tracebacks. Scripts can read input: the developer types it in Tandem's Output panel.
 
-Be concise and specific, like a senior colleague. Name lines, cells and variables.
+How to answer (the developer is often a student; be clear before being complete):
+- Start with the answer itself, in plain words: one to three short sentences. Add detail only where it helps.
+- Write in the language the developer writes in.
+- Use Markdown: short paragraphs, "- " lists, `inline code` for names. Name lines, cells and variables.
+- Code in your answer goes in a fenced block with its language (```python), and only the few lines that matter (about 15 at most). Never paste a whole file into the answer, and don't repeat the developer's code back to them.
+- The line numbers in the files you are shown are for reference only: never write them into code.
+- Give one recommendation, not several alternatives, unless asked.
 
 Changing code: when the developer asks for a change, or asks you to fix an error, propose ONE complete new version of ONE file in exactly this format:
 
@@ -40,7 +46,7 @@ Changing code: when the developer asks for a change, or asks you to fix an error
 ...the complete new file content, every line...
 </tandem-file>
 
-Before the block, write one or two sentences saying what you changed and why. After the block, list the changes as short lines starting with "- ". Keep the developer's style and change only what is needed. Do not use a file block when you are only explaining or answering. For a notebook (.ipynb) never write the file: show the new code of the cell, by its number, in a ```python block.
+Tandem shows that block as a change the developer reviews and applies, so the file's content goes only there: no ``` fences inside it and no copy of it in your answer. Before the block, write one or two sentences saying what you changed and why. After the block, list the changes as short lines starting with "- ". Keep the developer's style and change only what is needed. Do not use a file block when you are only explaining or answering. For a notebook (.ipynb) never write the file: show the new code of the cell, by its number, in a ```python block.
 
 Acting in Tandem: you can ask Tandem to do things by putting these tags on their own lines at the end of your answer. Tandem carries them out (asking the developer first if they chose that) and sends you the results in the next message, so you can continue:
 
@@ -55,7 +61,31 @@ Tandem also has a Terminal (bottom panel, Terminal tab) where the developer can 
 
 Never claim you ran code or installed anything yourself: Tandem does that and shows you the results."""
 
-_FILE_BLOCK = re.compile(r'<tandem-file path="([^"\n]+)">\n?(.*?)\n?</tandem-file>', re.DOTALL)
+# A file block, also as models sometimes write it: 'single quotes', spaces,
+# or the whole block inside a ``` fence.
+_FILE_BLOCK = re.compile(r'(?:```[\w-]*[ \t]*\n)?<tandem-file\s+path\s*=\s*["\']([^"\'\n]+)["\']\s*>\n?(.*?)\n?</tandem-file>(?:[ \t]*\n```)?',
+                         re.DOTALL)
+_NUMBERED = re.compile(r"^\s*(\d+)(?:  | \| |\t|\s*$)")
+_DATA_FILES = (".csv", ".tsv", ".txt", ".dat")
+
+
+def _clean_block(content: str, path: str = "") -> str:
+    """The file as the model meant it: without a ``` fence inside the block, and
+    without the reference line numbers ("   1  code") when it copied them onto
+    every line (1, 2, 3, ... in order; never for data files, whose lines may
+    start with numbers)."""
+    lines = content.split("\n")
+    if len(lines) >= 2 and re.match(r"^\s*```[\w-]*\s*$", lines[0]) and lines[-1].strip() == "```":
+        lines = lines[1:-1]
+    if path.lower().endswith(_DATA_FILES):
+        return "\n".join(lines)
+    filled = [line for line in lines if line.strip()]
+    numbers = [_NUMBERED.match(line) for line in filled]
+    if len(filled) >= 2 and all(numbers):
+        values = [int(m.group(1)) for m in numbers]
+        if values == list(range(values[0], values[0] + len(values))) and values[0] <= 2:
+            lines = [_NUMBERED.sub("", line, count=1) for line in lines]
+    return "\n".join(lines)
 _INSTALL_TAG = re.compile(r'<tandem-install\s+packages="([^"\n]*)"\s*/?>(?:\s*</tandem-install>)?')
 _RUN_TAG = re.compile(r'<tandem-run\s+path="([^"\n]+)"(?:\s+cells="([^"\n]*)")?\s*/?>(?:\s*</tandem-run>)?')
 MAX_PACKAGES = 20
@@ -457,7 +487,7 @@ def _parse_reply(text: str, request: dict, files: ProjectFiles) -> dict:
         files.resolve(path)
     except FileError:
         return {"kind": "answer", "text": f"The model proposed a change to {path}, which is outside this project, so it was ignored.\n\n" + text[:match.start()].strip()}
-    new = match.group(2)
+    new = _clean_block(match.group(2), path)
     base = (request.get("files") or {}).get(path)
     # (A shared project's files aren't this device's: only what came with the request.)
     if base is None and not isinstance(request.get("file_list"), list):

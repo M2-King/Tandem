@@ -14,7 +14,13 @@ const FALLBACK_MODELS = new Set(['claude-fable-5-1', 'claude-opus-5-5', 'claude-
 
 export const SYSTEM = `You are the coding assistant inside Tandem, a Python editor. The developer runs their code with Python on their iPad (Pyodide: CPython compiled to WebAssembly, with numpy, pandas, matplotlib and scikit-learn available); Tandem shows the output, charts, variables and tracebacks. Scripts can read input: the developer types it in Tandem's Output panel. There is no subprocess support and no real threads.
 
-Be concise and specific, like a senior colleague. Name lines and variables.
+How to answer (the developer is often a student; be clear before being complete):
+- Start with the answer itself, in plain words: one to three short sentences. Add detail only where it helps.
+- Write in the language the developer writes in.
+- Use Markdown: short paragraphs, "- " lists, \`inline code\` for names. Name lines and variables.
+- Code in your answer goes in a fenced block with its language (\`\`\`python), and only the few lines that matter (about 15 at most). Never paste a whole file into the answer, and don't repeat the developer's code back to them.
+- The line numbers in the files you are shown are for reference only: never write them into code.
+- Give one recommendation, not several alternatives, unless asked.
 
 When the developer asks for a change, or asks you to fix an error, propose ONE complete new version of ONE file in exactly this format:
 
@@ -22,9 +28,29 @@ When the developer asks for a change, or asks you to fix an error, propose ONE c
 ...the complete new file content, every line...
 </tandem-file>
 
-Before the block, write one or two sentences saying what you changed and why. After the block, list the changes as short lines starting with "- ". Keep the developer's style and change only what is needed. Do not use a file block when you are only explaining or answering. Never claim you ran the code.`;
+Tandem shows that block as a change the developer reviews and applies, so the file's content goes only there: no \`\`\` fences inside it and no copy of it in your answer. Before the block, write one or two sentences saying what you changed and why. After the block, list the changes as short lines starting with "- ". Keep the developer's style and change only what is needed. Do not use a file block when you are only explaining or answering. Never claim you ran the code.`;
 
-const FILE_BLOCK = /<tandem-file path="([^"\n]+)">\n?([\s\S]*?)\n?<\/tandem-file>/;
+// A file block, also as models sometimes write it: 'single quotes', spaces,
+// or the whole block inside a \`\`\` fence.
+const FILE_BLOCK = /(?:```[\w-]*[ \t]*\n)?<tandem-file\s+path\s*=\s*["']([^"'\n]+)["']\s*>\n?([\s\S]*?)\n?<\/tandem-file>(?:[ \t]*\n```)?/;
+const NUMBERED = /^\s*(\d+)(?:  | \| |\t|\s*$)/;
+const DATA_FILES = /\.(csv|tsv|txt|dat)$/i;
+
+// The file as the model meant it: without a \`\`\` fence inside the block, and
+// without the reference line numbers ("   1  code") when it copied them onto
+// every line (1, 2, 3, ... in order; never for data files). Same as ai_chat.py.
+export function cleanBlock(content, path = '') {
+  let lines = content.split('\n');
+  if (lines.length >= 2 && /^\s*```[\w-]*\s*$/.test(lines[0]) && lines[lines.length - 1].trim() === '```') lines = lines.slice(1, -1);
+  if (DATA_FILES.test(path)) return lines.join('\n');
+  const filled = lines.filter((l) => l.trim());
+  const numbers = filled.map((l) => NUMBERED.exec(l));
+  if (filled.length >= 2 && numbers.every(Boolean)) {
+    const values = numbers.map((m) => Number(m[1]));
+    if (values.every((v, i) => v === values[0] + i) && values[0] <= 2) lines = lines.map((l) => l.replace(NUMBERED, ''));
+  }
+  return lines.join('\n');
+}
 
 class AssistError extends Error {}
 
@@ -84,7 +110,7 @@ export function parseReply(text, request) {
   if (!insideProject(path)) {
     return { kind: 'answer', text: `The model proposed a change to ${path}, which is outside this project, so it was ignored.\n\n${before}` };
   }
-  let next = match[2];
+  let next = cleanBlock(match[2], path);
   const base = (request.files || {})[path];
   if (typeof base === 'string' && base.endsWith('\n') && !next.endsWith('\n')) next += '\n';
   const after = text.slice(match.index + match[0].length).trim().split('\n');

@@ -67,8 +67,11 @@ export function useSharedPython({ backend, enabled }) {
   };
 
   // The whole chain; returns true once the asked-for step is done.
+  // ownEnv: make Tandem's own environment even when the Python in use already
+  // has the packages (setting it up for all projects: packages are then
+  // installed there, never into the system Python).
   const go = useCallback(
-    async (final, refresh = false) => {
+    async (final, refresh = false, ownEnv = false) => {
       set((s) => ({ ...s, error: null, steps: s.steps.map((x) => ({ ...x, status: x.status === 'done' ? 'done' : 'waiting' })) }));
       const start = Date.now();
       // 1. Check.
@@ -92,7 +95,7 @@ export function useSharedPython({ backend, enabled }) {
         step('check', { status: 'done', detail: 'Nothing to prepare here' });
       }
       // 2. Tandem's own environment, unless the Python in use already has everything.
-      const needsEnv = info && !info.ready && !info.own_env;
+      const needsEnv = info && !info.builtin && !info.own_env && (ownEnv || !info.ready);
       if (needsEnv) {
         const base = info.base?.path || info.python;
         step('env', { status: 'active', detail: `From Python ${info.base?.version || info.version || ''}`.trim() });
@@ -153,7 +156,7 @@ export function useSharedPython({ backend, enabled }) {
   // Get ready (if needed), then run `final` ({ label, run }). Resolves true
   // when done, false when cancelled. `quiet`: if already known ready, just run.
   const ensure = useCallback(
-    async ({ title = 'Preparing Python', final = null, quiet = false } = {}) => {
+    async ({ title = 'Preparing Python', final = null, quiet = false, ownEnv = false, note = null } = {}) => {
       if (!enabled || !backend) {
         if (final) await final.run();
         return true;
@@ -177,9 +180,9 @@ export function useSharedPython({ backend, enabled }) {
         { id: 'install', label: 'Installing numpy, pandas, matplotlib and ipykernel', status: 'waiting' },
         ...(final ? [{ id: 'final', label: final.label, status: 'waiting' }] : []),
       ];
-      const done = new Promise((resolve) => (pending.current = { resolve, final }));
-      setState({ title, steps, log: [], activity: null, installs: 0, error: null, done: false, startedAt: Date.now(), platform: PLATFORM });
-      go(final).then((ok) => ok && close(true));
+      const done = new Promise((resolve) => (pending.current = { resolve, final, ownEnv }));
+      setState({ title, note, steps, log: [], activity: null, installs: 0, error: null, done: false, startedAt: Date.now(), platform: PLATFORM });
+      go(final, false, ownEnv).then((ok) => ok && close(true));
       return done;
     },
     [enabled, backend, go]
@@ -189,7 +192,7 @@ export function useSharedPython({ backend, enabled }) {
     (refresh = true) => {
       const p = pending.current;
       if (!p) return;
-      go(p.final, refresh).then((ok) => ok && close(true));
+      go(p.final, refresh, p.ownEnv).then((ok) => ok && close(true));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [go]

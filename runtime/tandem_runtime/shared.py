@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Callable
 
 from .files import MAX_TEXT_BYTES, FileError, ProjectFiles
-from .interpreters import resolve_interpreter
+from .interpreters import VENV_DIRS, load_settings, resolve_interpreter, venv_python
 from .kernels import KernelHub
 from .runs import RunManager
 
@@ -135,6 +135,20 @@ class SharedWorkspaces:
 
     def interpreter(self) -> Path | None:
         return self.interpreter_and_source()[0]
+
+    # The same Python for every project on this computer that has no
+    # environment of its own, once it has been set up: the one chosen for
+    # shared projects, or Tandem's environment (<shared root>/.venv). Not the
+    # PATH's Python: that is what projects fall back to anyway.
+    def everywhere(self) -> tuple[Path | None, str]:
+        saved = load_settings(self.root).get("python")
+        if saved and Path(saved).exists():
+            return Path(saved), "Tandem's Python for all projects"
+        for name in VENV_DIRS:
+            py = venv_python(self.root / name)
+            if py:
+                return py, "Tandem's environment for all projects"
+        return None, "none"
 
     def get(self, project_id: str, create: bool = False) -> Workspace:
         if not isinstance(project_id, str) or not PROJECT_ID.match(project_id):

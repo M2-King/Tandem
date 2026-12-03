@@ -2105,6 +2105,100 @@ select {
   background: var(--bg-hover);
   font-size: var(--fs-code-ui);
 }
+/* The assistant's answers (Markdown.jsx) */
+.md-chat {
+  line-height: 1.55;
+}
+.md-chat > :first-child {
+  margin-top: 0;
+}
+.md-chat > :last-child {
+  margin-bottom: 0;
+}
+.md-chat h1,
+.md-chat h2,
+.md-chat h3,
+.md-chat h4 {
+  margin: 12px 0 4px;
+  font-size: 1.02em;
+  font-weight: var(--fw-semibold);
+}
+.md-chat h1 {
+  font-size: 1.12em;
+}
+.md-chat ul,
+.md-chat ol {
+  margin: 4px 0;
+  padding-left: 20px;
+}
+.md-chat blockquote {
+  margin: 6px 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+.md-chat table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  font-size: var(--fs-sm);
+}
+.md-code {
+  margin: 8px 0;
+  border-radius: var(--radius);
+  background: rgba(0, 0, 0, 0.24);
+  overflow: hidden;
+}
+.md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 6px 3px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+.md-copy {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.md-copy:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.md-chat .md-code pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 0;
+  background: none;
+  overflow-x: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  font-size: var(--fs-code-ui);
+  line-height: 1.5;
+}
+.md-chat .md-code pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+.md-code-long {
+  margin: 8px 0;
+}
+.md-code-long > summary {
+  cursor: pointer;
+  padding: 4px 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+.md-code-long[open] > summary {
+  margin-bottom: -4px;
+}
 
 .context-chip {
   display: inline-flex;
@@ -2607,6 +2701,21 @@ button.proposal-head:focus-visible {
 .callout-title {
   font-weight: var(--fw-semibold);
   margin-bottom: 2px;
+}
+/* Environment dialog: Tandem's environment for all projects */
+.env-everywhere {
+  margin: 14px 0 4px;
+  background: var(--accent-soft, rgba(110, 140, 255, 0.08));
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.env-everywhere > svg {
+  color: var(--accent);
+}
+.env-everywhere p {
+  margin: 0 0 6px;
+}
+.env-everywhere-note {
+  margin: 12px 0 0;
 }
 .callout-body p:not(.callout-title) {
   color: var(--text-secondary);

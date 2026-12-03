@@ -3,8 +3,11 @@
 Order of preference:
 1. The interpreter saved in <project>/.tandem/settings.json ("python").
 2. The project's own virtual environment (.venv, venv or env).
-3. The interpreter given on the command line (--python).
-4. python3 on PATH (on Windows: the `py` launcher's default Python 3, then
+3. Tandem's environment for all projects, when it has been set up (the one
+   shared projects use: shared.py), so a new folder needs no environment of
+   its own.
+4. The interpreter given on the command line (--python).
+5. python3 on PATH (on Windows: the `py` launcher's default Python 3, then
    python.exe on PATH, skipping the Microsoft Store placeholder; on macOS:
    the first Python 3.11+ on PATH or where Homebrew, python.org and pyenv
    install it, since an app opened from the Finder gets only the system
@@ -16,6 +19,8 @@ runtime's dependencies, not the project's.
 """
 
 from __future__ import annotations
+
+from typing import Callable
 
 import json
 import os
@@ -74,8 +79,12 @@ def describe(python: str | Path) -> dict:
     return info
 
 
-def resolve_interpreter(root: Path, cli_python: str | None = None) -> tuple[Path | None, str]:
-    """(interpreter, where it came from). Interpreter is None if nothing usable was found."""
+def resolve_interpreter(root: Path, cli_python: str | None = None,
+                        everywhere: Callable[[], tuple[Path | None, str]] | None = None) -> tuple[Path | None, str]:
+    """(interpreter, where it came from). Interpreter is None if nothing usable was found.
+
+    everywhere: Tandem's environment for all projects, (python, source) or (None, ...).
+    """
     saved = load_settings(root).get("python")
     if saved and Path(saved).exists():
         return Path(saved), "project setting"
@@ -83,6 +92,10 @@ def resolve_interpreter(root: Path, cli_python: str | None = None) -> tuple[Path
         py = venv_python(root / name)
         if py:
             return py, f"project environment ({name})"
+    if everywhere:
+        py, source = everywhere()
+        if py:
+            return py, source
     if cli_python and Path(cli_python).exists():
         return Path(cli_python), "command line"
     if sys.platform == "win32":

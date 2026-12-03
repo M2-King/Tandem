@@ -5,6 +5,7 @@ import { IS_IPAD } from '../runtime/config.js';
 const envName = (python) => {
   if (!python?.ok) return null;
   if (IS_IPAD) return 'on iPad';
+  if (/^Tandem's/.test(python.source || '')) return 'all projects'; // Tandem's environment for all projects
   if (!python.is_venv) return 'system';
   const parts = python.prefix.split(/[\\/]/);
   return parts[parts.length - 1];

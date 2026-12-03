@@ -268,3 +268,27 @@ def test_a_fix_can_come_with_a_run_and_nothing_runs_outside_the_project(client, 
     Fake.reply = '<tandem-run path="../elsewhere.py"/>\n<tandem-run path="data.csv"/>'
     result = client.post("/api/ai/assist", json={"prompt": "run it"}).json()
     assert "actions" not in result and "isn't a file in this project" in result["text"]
+
+
+def test_a_change_written_a_little_differently_is_still_a_change(client, project, fake):
+    # Models (smaller ones especially) put the block in a ``` fence, use 'single
+    # quotes', or copy the reference line numbers: still one clean change.
+    client.put("/api/ai/settings", json={"provider": "openai", "base_url": fake + "/openai/v1", "api_key": KEY,
+                                         "model": "model-a", "activate": True})
+    numbered = "\n".join(f"{i + 1:>4}  {line}" for i, line in enumerate(FIXED.rstrip("\n").split("\n")))
+    Fake.reply = f"Loop until DONE.\n\n```xml\n<tandem-file path='test.py'>\n```python\n{numbered}\n```\n</tandem-file>\n```\n\n- Read input in a loop\n"
+    result = client.post("/api/ai/assist", json=request_for(project)).json()
+    assert result["kind"] == "proposal" and result["path"] == "test.py"
+    assert result["new_content"] == FIXED
+    assert result["text"] == "Loop until DONE."
+    assert result["summary"] == ["Read input in a loop"]
+
+
+def test_the_assistant_is_asked_for_short_clear_answers(client, project, fake):
+    client.put("/api/ai/settings", json={"provider": "openai", "base_url": fake + "/openai/v1", "api_key": KEY,
+                                         "model": "model-a", "activate": True})
+    Fake.reply = "Short answer."
+    client.post("/api/ai/assist", json=request_for(project))
+    system = json.dumps(Fake.seen[-1][2])
+    assert "Start with the answer itself" in system and "language the developer writes in" in system
+    assert "never write them into code" in system

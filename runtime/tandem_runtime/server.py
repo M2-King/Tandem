@@ -128,16 +128,21 @@ def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cl
     files = ProjectFiles(project_root)
     ai = ai_settings or AISettings()
 
+    # Tandem Cowork: working copies of shared projects, each with its own runs
+    # and kernels, apart from the project folder above (shared.py). Their
+    # Python, once set up, is also the one for projects without their own.
+    shared = SharedWorkspaces(shared_root or (ai.folder / "shared"), cli_python)
+
+    def device_python() -> tuple[Path | None, str]:
+        return resolve_interpreter(files.root, cli_python, everywhere=shared.everywhere)
+
     def interpreter():
-        return resolve_interpreter(files.root, cli_python)[0]
+        return device_python()[0]
 
     runs = RunManager(files, interpreter)
     jobs = JobManager()
     kernels = KernelHub(files.root, interpreter)
     terminals = TerminalHub()
-    # Tandem Cowork: working copies of shared projects, each with its own runs
-    # and kernels, apart from the project folder above (shared.py).
-    shared = SharedWorkspaces(shared_root or (ai.folder / "shared"), cli_python)
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -170,7 +175,11 @@ def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cl
     def scope_python(scope: str | None) -> tuple[Path | None, str]:
         if scope == "shared":
             return shared.interpreter_and_source()
-        return resolve_interpreter(files.root, cli_python)
+        return device_python()
+
+    # A device project's menu shows Tandem's environment for all projects, when it is there.
+    def everywhere_for(scope: str | None) -> Path | None:
+        return None if scope == "shared" else shared.everywhere()[0]
 
     def scope_settings_root(scope: str | None) -> Path:
         return scope_root(scope) if scope == "shared" else files.root
@@ -179,7 +188,7 @@ def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cl
 
     @app.get("/api/status")
     def status():
-        python, source = resolve_interpreter(files.root, cli_python)
+        python, source = device_python()
         info = describe(python) if python else {"ok": False, "error": "No Python interpreter found."}
         return {
             "runtime": {"version": __version__, "platform": platform.system()},
@@ -271,7 +280,7 @@ def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cl
         if refresh:
             envs.interpreters(refresh=True)
         python, source = scope_python(scope)
-        return envs.environments(scope_settings_root(scope), python, source)
+        return envs.environments(scope_settings_root(scope), python, source, everywhere_for(scope))
 
     @app.put("/api/envs/select")
     def put_env_select(body: SelectEnvBody, scope: str | None = None):
@@ -283,7 +292,7 @@ def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cl
         except envs.EnvError as exc:
             env_error(exc)
         python, source = scope_python(scope)
-        return envs.environments(scope_settings_root(scope), python, source)
+        return envs.environments(scope_settings_root(scope), python, source, everywhere_for(scope))
 
     # Tandem Cowork: is this computer ready to run shared projects? The app's
     # "Preparing Python" step reads this, then creates Tandem's own
