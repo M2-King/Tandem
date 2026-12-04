@@ -56,6 +56,8 @@ IMPORT_TO_PACKAGE = {
     "Levenshtein": "python-Levenshtein",
     "sentencepiece": "sentencepiece",
     "google.protobuf": "protobuf",
+    "google.genai": "google-genai",
+    "google.generativeai": "google-generativeai",
     "jose": "python-jose",
     "multipart": "python-multipart",
     "socks": "PySocks",
@@ -308,6 +310,13 @@ def installed_packages(python: Path) -> list[dict]:
     return sorted(({"name": i["name"], "version": i["version"]} for i in items), key=lambda i: i["name"].lower())
 
 
+def import_key(full: str) -> str:
+    """The name an import is known by: its top-level module, or two parts for a
+    namespace whose parts come from different packages (google.protobuf)."""
+    two = ".".join(full.split(".")[:2])
+    return two if two in IMPORT_TO_PACKAGE else full.split(".")[0]
+
+
 def project_imports(root: Path, limit: int = 400) -> dict[str, list[dict]]:
     """Top-level modules the project's .py files and notebooks import, with where."""
     found: dict[str, list[dict]] = {}
@@ -338,7 +347,7 @@ def project_imports(root: Path, limit: int = 400) -> dict[str, list[dict]]:
                     names = [node.module]
                 for full in names:
                     top = full.split(".")[0]
-                    key = "google.protobuf" if full.startswith("google.protobuf") else top
+                    key = import_key(full)
                     if top in local:
                         continue
                     found.setdefault(key, []).append({"path": rel, "line": place(node.lineno)})
@@ -451,6 +460,11 @@ def install_command(python: Path, packages: list[str] | None = None, requirement
 
 
 def explain_install_failure(log: str) -> str:
+    placeholder = re.search(r"use '([^']+)' rather than '([^']+)'", log)
+    if placeholder:
+        # e.g. "sklearn" on PyPI: a placeholder that only refuses to install.
+        return (f"On PyPI, {placeholder.group(2)} is only a placeholder: the package is {placeholder.group(1)}. "
+                f"Install {placeholder.group(1)} instead (in requirements.txt too).")
     if "No matching distribution found" in log or "Could not find a version that satisfies" in log:
         return "pip couldn't find that package (or a version for this Python). Check the name and the Python version."
     if "Failed to establish a new connection" in log or "Temporary failure in name resolution" in log \

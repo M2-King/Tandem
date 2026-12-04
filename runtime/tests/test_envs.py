@@ -190,3 +190,26 @@ def test_a_name_as_code_imports_it_installs_its_package(client, project, bases):
     assert "sklearn is the name you import; the package is scikit-learn." in preview["note"]
     plain = client.post("/api/jobs/preview", json={"kind": "install", "packages": ["numpy"]}).json()
     assert "note" not in plain
+
+
+def test_the_ipad_knows_the_same_package_names():
+    # src/runtime/ipad/packages.js has its own copy of the table: the same one.
+    import re
+
+    js = (Path(__file__).resolve().parents[2] / "src" / "runtime" / "ipad" / "packages.js").read_text(encoding="utf-8")
+    block = js[js.index("export const IMPORT_TO_PACKAGE = {"):]
+    block = block[:block.index("};")]
+    pairs = dict(re.findall(r"^\s*'?([\w.]+)'?: '([^']+)',$", block, re.M))
+    assert pairs == envs.IMPORT_TO_PACKAGE
+
+
+def test_namespace_imports_are_known_by_two_parts():
+    assert envs.import_key("google.protobuf.message") == "google.protobuf"
+    assert envs.import_key("google.genai") == "google.genai"
+    assert envs.import_key("numpy.linalg") == "numpy"
+
+
+def test_a_placeholder_package_is_explained():
+    log = ("The 'sklearn' PyPI package is deprecated, use 'scikit-learn'\n"
+           "rather than 'sklearn' for pip commands.")
+    assert "the package is scikit-learn" in envs.explain_install_failure(log.replace("\n", " "))

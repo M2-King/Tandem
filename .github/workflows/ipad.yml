@@ -57,6 +57,8 @@ jobs:
         run: npm run -s test:cowork-merge
       - name: SQL unit tests (Oracle-style SQL on SQLite, Oracle through ORDS)
         run: npm run -s test:sql
+      - name: Package names on iPad (as code imports them, notebooks, namespaces)
+        run: npm run -s test:packages
 
       - name: Browsers
         run: |

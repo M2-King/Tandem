@@ -4,7 +4,8 @@
 
 export const PACKAGES_FILE = '.tandem/packages.json';
 
-// Import name → the package that provides it, where they differ.
+// Import name → the package that provides it, where they differ. The same as
+// IMPORT_TO_PACKAGE in runtime/tandem_runtime/envs.py (a test keeps them equal).
 export const IMPORT_TO_PACKAGE = {
   sklearn: 'scikit-learn',
   skimage: 'scikit-image',
@@ -15,12 +16,29 @@ export const IMPORT_TO_PACKAGE = {
   dateutil: 'python-dateutil',
   dotenv: 'python-dotenv',
   Crypto: 'pycryptodome',
+  serial: 'pyserial',
   attr: 'attrs',
   jwt: 'PyJWT',
+  OpenGL: 'PyOpenGL',
   docx: 'python-docx',
   pptx: 'python-pptx',
+  magic: 'python-magic',
+  usb: 'pyusb',
+  wx: 'wxPython',
+  gi: 'PyGObject',
   fitz: 'PyMuPDF',
   mpl_toolkits: 'matplotlib',
+  Levenshtein: 'python-Levenshtein',
+  sentencepiece: 'sentencepiece',
+  'google.protobuf': 'protobuf',
+  'google.genai': 'google-genai',
+  'google.generativeai': 'google-generativeai',
+  jose: 'python-jose',
+  multipart: 'python-multipart',
+  socks: 'PySocks',
+  win32api: 'pywin32',
+  win32con: 'pywin32',
+  pythoncom: 'pywin32',
 };
 
 // Lower-case lookups too ("pil" for PIL), except where the lower-case name is
@@ -58,21 +76,51 @@ export const PACKAGE_SPEC =
 
 export const normName = (name) => name.toLowerCase().replace(/[-_.]+/g, '-');
 
-// Top-level imports in Python source, with line numbers. Relative imports
-// (from . import x) are the project's own.
-export function scanImports(text) {
+// The name an import is known by: its top-level module, or two parts for a
+// namespace whose parts come from different packages (google.protobuf).
+export function importKey(full) {
+  const parts = full.split('.');
+  const two = parts.slice(0, 2).join('.');
+  return parts.length > 1 && two in IMPORT_TO_PACKAGE ? two : parts[0];
+}
+
+// Imports in Python source, with line numbers (`line`: a number, or what to
+// show, e.g. "cell 3"). Relative imports (from . import x) are the project's own.
+export function scanImports(text, place = (n) => n) {
   const out = [];
   text.split('\n').forEach((line, i) => {
     const plain = /^\s*import\s+(.+)$/.exec(line);
     if (plain) {
       for (const part of plain[1].split('#')[0].split(',')) {
         const name = part.trim().split(/\s+/)[0];
-        if (/^[A-Za-z_][\w.]*$/.test(name)) out.push({ module: name.split('.')[0], line: i + 1 });
+        if (/^[A-Za-z_][\w.]*$/.test(name)) out.push({ module: importKey(name), top: name.split('.')[0], line: place(i + 1) });
       }
       return;
     }
     const from = /^\s*from\s+([A-Za-z_][\w.]*)\s+import\b/.exec(line);
-    if (from) out.push({ module: from[1].split('.')[0], line: i + 1 });
+    if (from) out.push({ module: importKey(from[1]), top: from[1].split('.')[0], line: place(i + 1) });
+  });
+  return out;
+}
+
+// A notebook's imports, cell by cell ("cell 3"), as for the desktop
+// (runtime/tandem_runtime/envs.py). IPython lines (%magic, !shell) aren't Python.
+export function scanNotebookImports(text) {
+  let cells = [];
+  try {
+    cells = JSON.parse(text).cells || [];
+  } catch {
+    return [];
+  }
+  const out = [];
+  cells.forEach((cell, i) => {
+    if (cell?.cell_type !== 'code') return;
+    const source = Array.isArray(cell.source) ? cell.source.join('') : String(cell.source || '');
+    const code = source
+      .split('\n')
+      .map((l) => (/^\s*[%!?]/.test(l) ? '' : l))
+      .join('\n');
+    out.push(...scanImports(code, () => `cell ${i + 1}`));
   });
   return out;
 }

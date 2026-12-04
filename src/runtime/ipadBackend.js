@@ -9,7 +9,7 @@ import { createMailbox, writeSlot, SLOT_STDIN, SLOT_COMMAND } from './ipad/mailb
 import { parseTraceback } from './ipad/traceback.js';
 import { createIpadAI } from './ipad/ai.js';
 import { runSelftest } from './ipad/selftest.js';
-import { IMPORT_TO_PACKAGE, PACKAGE_SPEC, PACKAGES_FILE, mergePackages, normName, packageNames, scanImports } from './ipad/packages.js';
+import { IMPORT_TO_PACKAGE, PACKAGE_SPEC, PACKAGES_FILE, mergePackages, normName, packageNames, scanImports, scanNotebookImports } from './ipad/packages.js';
 import { uid } from '../lib/id.js';
 import tandemRun from '../../runtime/tandem_runtime/support/tandem_run.py?raw';
 import tandemMpl from '../../runtime/tandem_runtime/support/tandem_mpl.py?raw';
@@ -87,7 +87,8 @@ export function createIpadBackend(config) {
   };
   const explainInstall = (text) => {
     if (/Can't find a pure Python 3 wheel|No pure Python wheel|Can't find a pure/i.test(text)) {
-      return 'That package needs compiled code that Pyodide doesn’t provide, so it can’t run on iPad.';
+      // micropip installs only ready-made wheels: a package published only as source fails the same way.
+      return 'PyPI has no version of that package that installs on iPad: it needs compiled code Pyodide doesn’t provide, or it is published only as source. Check the name (the one you install can differ from the one you import).';
     }
     if (/Can't fetch metadata|not found|No matching distribution|404/i.test(text)) return 'PyPI has no package with that name (or no version that works here).';
     if (/Failed to fetch|NetworkError|Load failed|network connection/i.test(text)) return 'Tandem couldn’t reach PyPI. Installing needs the internet once.';
@@ -298,17 +299,21 @@ export function createIpadBackend(config) {
         if (parts.length > 1) local.add(parts[0]);
         if (path.endsWith('.py')) local.add(parts[parts.length - 1].slice(0, -3));
       }
+      // Scripts and notebooks (cell by cell), as on the desktop.
       const wanted = new Map();
+      const topOf = new Map();
       await Promise.all(
         list
-          .filter((f) => f.path.endsWith('.py'))
+          .filter((f) => f.path.endsWith('.py') || f.path.endsWith('.ipynb'))
           .slice(0, 300)
           .map(async ({ path }) => {
             const file = await base.readFile(path).catch(() => null);
             if (!file?.text) return;
-            for (const { module, line } of scanImports(file.text)) {
+            const found = path.endsWith('.ipynb') ? scanNotebookImports(file.text) : scanImports(file.text);
+            for (const { module, top, line } of found) {
               if (!wanted.has(module)) wanted.set(module, []);
               wanted.get(module).push({ path, line });
+              topOf.set(module, top);
             }
           })
       );
@@ -316,9 +321,12 @@ export function createIpadBackend(config) {
       const used = [];
       const missing = [];
       for (const [module, where] of [...wanted].sort()) {
-        if (stdlib.has(module) || local.has(module) || own.has(module) || module === 'js' || module === 'pyodide') continue;
-        if (provided.has(module)) {
-          used.push(provided.get(module));
+        const top = topOf.get(module) || module;
+        if (stdlib.has(top) || local.has(top) || own.has(top) || top === 'js' || top === 'pyodide') continue;
+        // google.protobuf: provided when Pyodide's package for "google" is protobuf.
+        const pyodide = provided.get(module) ?? (module === top || provided.get(top) === IMPORT_TO_PACKAGE[module] ? provided.get(top) : undefined);
+        if (pyodide) {
+          used.push(pyodide);
           continue;
         }
         missing.push({ module, package: IMPORT_TO_PACKAGE[module] || module, where: where.slice(0, 5) });
