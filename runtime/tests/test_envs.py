@@ -203,6 +203,33 @@ def test_the_ipad_knows_the_same_package_names():
     assert pairs == envs.IMPORT_TO_PACKAGE
 
 
+def test_the_ipad_knows_the_same_common_packages():
+    import re
+
+    js = (Path(__file__).resolve().parents[2] / "src" / "runtime" / "ipad" / "packages.js").read_text(encoding="utf-8")
+    block = js[js.index("export const COMMON_PACKAGES = ["):]
+    block = block[:block.index("];")]
+    assert tuple(re.findall(r"'([^']+)'", block)) == envs.COMMON_PACKAGES
+
+
+def test_a_misspelt_package_gets_a_suggestion():
+    log = ("ERROR: Could not find a version that satisfies the requirement sklean (from versions: none)\n"
+           "ERROR: No matching distribution found for sklean")
+    assert envs.explain_install_failure(log) == (
+        "pip couldn't find a package called sklean. Did you mean scikit-learn (imported as sklearn)?")
+    assert envs.did_you_mean("pnadas") == "Did you mean pandas?"
+    assert envs.did_you_mean("matplotlip==3.8") == "Did you mean matplotlib?"
+    assert envs.did_you_mean("seaborne") == "Did you mean seaborn?"
+    assert envs.did_you_mean("beautifulsoup") == "Did you mean beautifulsoup4?"
+    # A real name, or nothing close: no guess, the usual explanation.
+    assert envs.did_you_mean("numpy") == ""
+    assert envs.did_you_mean("sklearn") == ""
+    assert envs.did_you_mean("zzqx") == ""
+    assert envs.did_you_mean("re") == ""
+    not_found = "ERROR: No matching distribution found for tensorflow"
+    assert envs.explain_install_failure(not_found).startswith("pip couldn't find that package (or a version for this Python)")
+
+
 def test_namespace_imports_are_known_by_two_parts():
     assert envs.import_key("google.protobuf.message") == "google.protobuf"
     assert envs.import_key("google.genai") == "google.genai"

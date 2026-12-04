@@ -13,7 +13,7 @@ const realLoad = Module._load;
 Module._load = (request, ...rest) => (request === 'electron' ? { BrowserWindow: class {}, dialog: {}, ipcMain: {} } : realLoad(request, ...rest));
 const { checkTarget, serverId } = require('./connectWindow.js');
 const { startGateway, rewriteHead } = require('./gateway.js');
-const { fingerprint } = require('./session.js');
+const { fingerprint, remoteFiles } = require('./session.js');
 const { createKnownHosts } = require('./knownHosts.js');
 
 test('connection details are checked', () => {
@@ -27,6 +27,19 @@ test('connection details are checked', () => {
 test('host key fingerprints match OpenSSH', () => {
   // ssh-keygen -lf of this key prints SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU (of an empty blob)
   assert.equal(fingerprint(Buffer.alloc(0)), 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU');
+});
+
+test('the script sent to servers has Unix line endings, even from a Windows checkout', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-'));
+  const repo = path.join(__dirname, '..', '..', 'runtime', 'remote');
+  for (const n of ['bootstrap.sh', 'constraints.txt', 'lite.py']) {
+    fs.writeFileSync(path.join(dir, n), fs.readFileSync(path.join(repo, n), 'utf8').replace(/\r?\n/g, '\r\n'));
+  }
+  fs.writeFileSync(path.join(dir, 'tandem_runtime-0.0.0-py3-none-any.whl'), Buffer.from([0x50, 0x4b, 0x0d, 0x0a]));
+  const files = remoteFiles(dir);
+  for (const key of ['bootstrap', 'constraints', 'lite']) assert.ok(!files[key].includes('\r'), key);
+  assert.ok(files.bootstrap.toString().includes('\nset -u\n'));
+  assert.equal(files.wheel.length, 4); // the wheel is sent byte for byte
 });
 
 test('known hosts: remembered per host and port', () => {

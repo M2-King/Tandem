@@ -2,7 +2,7 @@
 // Package names on iPad: names as code imports them, notebooks, namespaces.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { importKey, packageNames, scanImports, scanNotebookImports } from './packages.js';
+import { didYouMean, importKey, packageNames, scanImports, scanNotebookImports } from './packages.js';
 
 test('a name as code imports it installs its package', () => {
   const { specs, notes } = packageNames(['sklearn', 'PIL', 'cv2>=4', 'numpy', 'crypto', 'Crypto', 'serial']);
@@ -33,4 +33,13 @@ test("a notebook's imports, cell by cell", () => {
     [['pandas', 'cell 2'], ['tabulate', 'cell 3']]
   );
   assert.deepEqual(scanNotebookImports('not json'), []);
+});
+
+test('a misspelt package gets a suggestion, as on the desktop', () => {
+  assert.equal(didYouMean('sklean'), 'Did you mean scikit-learn (imported as sklearn)?');
+  assert.equal(didYouMean('pnadas'), 'Did you mean pandas?');
+  assert.equal(didYouMean('matplotlip==3.8'), 'Did you mean matplotlib?');
+  assert.equal(didYouMean('seaborne'), 'Did you mean seaborn?');
+  assert.equal(didYouMean('beautifulsoup'), 'Did you mean beautifulsoup4?');
+  for (const name of ['numpy', 'sklearn', 'zzqx', 're']) assert.equal(didYouMean(name), '', name);
 });

@@ -25,7 +25,10 @@ function remoteFiles(dir) {
     throw new Error('This copy of Tandem is missing the files it installs on servers.');
   }
   const read = (n) => fs.readFileSync(path.join(dir, n));
-  const files = { bootstrap: read('bootstrap.sh'), constraints: read('constraints.txt'), lite: read('lite.py'), wheel: read(wheel), wheelName: wheel };
+  // Unix line endings, whatever this copy has: sh on the server reads a
+  // Windows one ("set -u\r") as a broken command and stops.
+  const text = (n) => Buffer.from(read(n).toString('utf8').replace(/\r\n?/g, '\n'), 'utf8');
+  const files = { bootstrap: text('bootstrap.sh'), constraints: text('constraints.txt'), lite: text('lite.py'), wheel: read(wheel), wheelName: wheel };
   // One folder on the server per version of these files.
   files.id = crypto.createHash('sha256').update(files.wheel).update(files.constraints).update(files.bootstrap).update(files.lite).digest('hex').slice(0, 16);
   return files;

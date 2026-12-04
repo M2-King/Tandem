@@ -71,6 +71,64 @@ export function packageNames(specs) {
 
 // A package name, optional extras and an optional version: nothing else
 // (no pip/micropip options, no URLs).
+// Packages often installed, for "did you mean" when PyPI has no package by a
+// name (a typo: "sklean", "pnadas"). The same as COMMON_PACKAGES in
+// runtime/tandem_runtime/envs.py (a test keeps them equal).
+export const COMMON_PACKAGES = [
+  'numpy', 'pandas', 'matplotlib', 'scipy', 'seaborn', 'scikit-learn', 'scikit-image', 'statsmodels',
+  'sympy', 'requests', 'beautifulsoup4', 'flask', 'django', 'fastapi', 'uvicorn', 'pydantic',
+  'sqlalchemy', 'pytest', 'jupyter', 'ipython', 'ipywidgets', 'plotly', 'bokeh', 'altair', 'nltk',
+  'spacy', 'gensim', 'transformers', 'torch', 'torchvision', 'tensorflow', 'keras', 'xgboost',
+  'lightgbm', 'catboost', 'opencv-python', 'pillow', 'pyyaml', 'openpyxl', 'xlrd', 'tabulate', 'tqdm',
+  'rich', 'click', 'networkx', 'polars', 'pyarrow', 'dask', 'numba', 'streamlit', 'gradio', 'pygame',
+  'selenium', 'scrapy', 'lxml', 'httpx', 'aiohttp', 'boto3', 'psycopg2-binary', 'pymysql', 'oracledb',
+  'faker', 'python-dateutil', 'pytz', 'joblib', 'anthropic', 'openai', 'folium', 'geopandas', 'shapely',
+  'wordcloud', 'textblob', 'pymongo', 'redis', 'mysql-connector-python', 'pyodbc', 'duckdb', 'kaleido',
+];
+
+// Edits from one name to the other: a letter added, left out, changed, or two
+// swapped (optimal string alignment).
+function typoDistance(a, b) {
+  const rows = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      rows[i][j] = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) rows[i][j] = Math.min(rows[i][j], rows[i - 2][j - 2] + 1);
+    }
+  }
+  return rows[a.length][b.length];
+}
+
+// For a name PyPI has no package by: the package it is probably a typo of,
+// and the name it is imported as when that differs ("sklean" → scikit-learn,
+// imported as sklearn). Null when nothing is that close, or the name is one
+// of them (then the name isn't the problem).
+export function closestPackage(name) {
+  const typed = String(name).trim().split(/[<>=!~[\s;]/)[0].toLowerCase().replace(/_/g, '-');
+  if (typed.length < 3) return null;
+  const known = new Map(COMMON_PACKAGES.map((p) => [p.toLowerCase(), { package: p, module: null }]));
+  for (const [module, pkg] of Object.entries(IMPORT_TO_PACKAGE)) {
+    const key = module.toLowerCase().replace(/_/g, '-');
+    if (!module.includes('.') && !known.has(key)) known.set(key, { package: pkg, module });
+    if (!known.has(pkg.toLowerCase())) known.set(pkg.toLowerCase(), { package: pkg, module: null });
+  }
+  if (known.has(typed)) return null;
+  const allowed = typed.length >= 6 ? 2 : 1;
+  let best = null;
+  for (const [candidate, answer] of known) {
+    const d = typoDistance(typed, candidate);
+    if (d <= allowed && (!best || d < best.d)) best = { d, answer };
+  }
+  return best ? best.answer : null;
+}
+
+export function didYouMean(name) {
+  const found = closestPackage(name);
+  if (!found) return '';
+  return `Did you mean ${found.package}${found.module ? ` (imported as ${found.module})` : ''}?`;
+}
+
 export const PACKAGE_SPEC =
   /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?(?:\[[A-Za-z0-9._-]+(?:,[A-Za-z0-9._-]+)*\])?(?:\s*(?:==|>=|<=|~=|!=|>|<)\s*[A-Za-z0-9.*+!_-]{1,40}(?:\s*,\s*(?:==|>=|<=|~=|!=|>|<)\s*[A-Za-z0-9.*+!_-]{1,40})*)?$/;
 

@@ -66,6 +66,71 @@ IMPORT_TO_PACKAGE = {
     "pythoncom": "pywin32",
 }
 
+# Packages often installed, for "did you mean" when pip can't find a name
+# (a typo: "sklean", "pnadas"). Kept the same as COMMON_PACKAGES in
+# src/runtime/ipad/packages.js (a test checks).
+COMMON_PACKAGES = (
+    "numpy", "pandas", "matplotlib", "scipy", "seaborn", "scikit-learn", "scikit-image", "statsmodels",
+    "sympy", "requests", "beautifulsoup4", "flask", "django", "fastapi", "uvicorn", "pydantic",
+    "sqlalchemy", "pytest", "jupyter", "ipython", "ipywidgets", "plotly", "bokeh", "altair", "nltk",
+    "spacy", "gensim", "transformers", "torch", "torchvision", "tensorflow", "keras", "xgboost",
+    "lightgbm", "catboost", "opencv-python", "pillow", "pyyaml", "openpyxl", "xlrd", "tabulate", "tqdm",
+    "rich", "click", "networkx", "polars", "pyarrow", "dask", "numba", "streamlit", "gradio", "pygame",
+    "selenium", "scrapy", "lxml", "httpx", "aiohttp", "boto3", "psycopg2-binary", "pymysql", "oracledb",
+    "faker", "python-dateutil", "pytz", "joblib", "anthropic", "openai", "folium", "geopandas", "shapely",
+    "wordcloud", "textblob", "pymongo", "redis", "mysql-connector-python", "pyodbc", "duckdb", "kaleido",
+)
+
+
+def _typo_distance(a: str, b: str) -> int:
+    # Edits from one name to the other: a letter added, left out, changed, or
+    # two swapped (optimal string alignment).
+    rows = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
+    for i in range(len(a) + 1):
+        rows[i][0] = i
+    for j in range(len(b) + 1):
+        rows[0][j] = j
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            rows[i][j] = min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                rows[i][j] = min(rows[i][j], rows[i - 2][j - 2] + 1)
+    return rows[-1][-1]
+
+
+def closest_package(name: str) -> tuple[str, str | None] | None:
+    """For a name pip can't find: the package it is probably a typo of, and
+    the name it is imported as when that differs ("sklean" → scikit-learn,
+    imported as sklearn). None when nothing is that close, or the name is one
+    of them (then the name isn't the problem)."""
+    typed = re.split(r"[<>=!~\[\s;]", name.strip(), maxsplit=1)[0].lower().replace("_", "-")
+    if len(typed) < 3:
+        return None
+    known: dict[str, tuple[str, str | None]] = {p.lower(): (p, None) for p in COMMON_PACKAGES}
+    for module, package in IMPORT_TO_PACKAGE.items():
+        if "." not in module:
+            known.setdefault(module.lower().replace("_", "-"), (package, module))
+        known.setdefault(package.lower(), (package, None))
+    if typed in known:
+        return None
+    allowed = 2 if len(typed) >= 6 else 1
+    best = None
+    for candidate, answer in known.items():
+        d = _typo_distance(typed, candidate)
+        if d <= allowed and (best is None or d < best[0]):
+            best = (d, answer)
+    return best[1] if best else None
+
+
+def did_you_mean(name: str) -> str:
+    found = closest_package(name)
+    if not found:
+        return ""
+    package, module = found
+    return f"Did you mean {package}" + (f" (imported as {module})" if module else "") + "?"
+
+
 # What a package name may look like when it is installed: a name, optional
 # extras and an optional version constraint. Nothing starting with "-", so a
 # request can never smuggle pip options (another index, a local path, …).
@@ -466,6 +531,11 @@ def explain_install_failure(log: str) -> str:
         return (f"On PyPI, {placeholder.group(2)} is only a placeholder: the package is {placeholder.group(1)}. "
                 f"Install {placeholder.group(1)} instead (in requirements.txt too).")
     if "No matching distribution found" in log or "Could not find a version that satisfies" in log:
+        missing = re.search(r"satisfies the requirement ([A-Za-z0-9][A-Za-z0-9._-]*)", log) \
+            or re.search(r"No matching distribution found for ([A-Za-z0-9][A-Za-z0-9._-]*)", log)
+        hint = did_you_mean(missing.group(1)) if missing else ""
+        if hint:
+            return f"pip couldn't find a package called {missing.group(1)}. {hint}"
         return "pip couldn't find that package (or a version for this Python). Check the name and the Python version."
     if "Failed to establish a new connection" in log or "Temporary failure in name resolution" in log \
             or "NewConnectionError" in log:

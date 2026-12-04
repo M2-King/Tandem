@@ -1,0 +1,5 @@
+# What runs on Linux and macOS servers keeps Unix line endings in every
+# checkout, a Windows one too (where the Windows app is built): with Windows
+# line endings, sh on the server fails at the first command.
+*.sh text eol=lf
+runtime/remote/** text eol=lf

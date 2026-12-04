@@ -9,7 +9,7 @@ import { createMailbox, writeSlot, SLOT_STDIN, SLOT_COMMAND } from './ipad/mailb
 import { parseTraceback } from './ipad/traceback.js';
 import { createIpadAI } from './ipad/ai.js';
 import { runSelftest } from './ipad/selftest.js';
-import { IMPORT_TO_PACKAGE, PACKAGE_SPEC, PACKAGES_FILE, mergePackages, normName, packageNames, scanImports, scanNotebookImports } from './ipad/packages.js';
+import { IMPORT_TO_PACKAGE, PACKAGE_SPEC, didYouMean, PACKAGES_FILE, mergePackages, normName, packageNames, scanImports, scanNotebookImports } from './ipad/packages.js';
 import { uid } from '../lib/id.js';
 import tandemRun from '../../runtime/tandem_runtime/support/tandem_run.py?raw';
 import tandemMpl from '../../runtime/tandem_runtime/support/tandem_mpl.py?raw';
@@ -85,7 +85,14 @@ export function createIpadBackend(config) {
     if (bad) throw new Error(`“${bad}” isn't a package name Tandem can install (for example: tabulate or rich>=13).`);
     return packageNames(list).specs; // sklearn → scikit-learn
   };
-  const explainInstall = (text) => {
+  const explainInstall = (text, packages = []) => {
+    // A typo ("sklean"): the package it probably is.
+    if (/Can't fetch metadata|not found|No matching distribution|404|Can't find a pure|No pure Python wheel|No known package/i.test(text)) {
+      for (const p of packages) {
+        const hint = didYouMean(p);
+        if (hint) return `PyPI has no package called ${p.split(/[<>=!~[\s;]/)[0]}. ${hint}`;
+      }
+    }
     if (/Can't find a pure Python 3 wheel|No pure Python wheel|Can't find a pure/i.test(text)) {
       // micropip installs only ready-made wheels: a package published only as source fails the same way.
       return 'PyPI has no version of that package that installs on iPad: it needs compiled code Pyodide doesn’t provide, or it is published only as source. Check the name (the one you install can differ from the one you import).';
@@ -368,9 +375,10 @@ export function createIpadBackend(config) {
         reportFinish?.(result);
       };
       let worker = null;
+      let packages = [];
       (async () => {
         try {
-          const packages = await requestedPackages(job);
+          packages = await requestedPackages(job);
           const slot = await spawn();
           worker = slot.worker;
           if (cancelled) return worker.terminate();
@@ -395,7 +403,7 @@ export function createIpadBackend(config) {
           if (cancelled) return onFinish?.({ status: 'cancelled' });
           const text = String(e.message || e);
           onOutput?.(`${text}\n`);
-          onFinish?.({ status: 'error', message: explainInstall(text) });
+          onFinish?.({ status: 'error', message: explainInstall(text, packages) });
         } finally {
           worker?.terminate();
         }
