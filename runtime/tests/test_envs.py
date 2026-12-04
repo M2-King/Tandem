@@ -180,3 +180,13 @@ def test_preview_shows_the_exact_command_before_anything_runs(client, project, b
     use_python(project, env_python("3.12"))
     bad = client.post("/api/jobs/preview", json={"kind": "install", "packages": ["--pre"]})
     assert bad.status_code == 400 and "isn't a package name" in bad.json()["detail"]
+
+
+def test_a_name_as_code_imports_it_installs_its_package(client, project, bases):
+    # "sklearn" on PyPI is a placeholder that only fails: the package is scikit-learn.
+    use_python(project, env_python("3.12"))
+    preview = client.post("/api/jobs/preview", json={"kind": "install", "packages": ["sklearn", "cv2>=4", "numpy"]}).json()
+    assert preview["command"][-3:] == ["scikit-learn", "opencv-python>=4", "numpy"]
+    assert "sklearn is the name you import; the package is scikit-learn." in preview["note"]
+    plain = client.post("/api/jobs/preview", json={"kind": "install", "packages": ["numpy"]}).json()
+    assert "note" not in plain

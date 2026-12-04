@@ -23,6 +23,34 @@ export const IMPORT_TO_PACKAGE = {
   mpl_toolkits: 'matplotlib',
 };
 
+// Lower-case lookups too ("pil" for PIL), except where the lower-case name is
+// a different package on PyPI ("crypto").
+const IMPORT_TO_PACKAGE_LOWER = Object.fromEntries(
+  Object.entries(IMPORT_TO_PACKAGE)
+    .filter(([k]) => k.toLowerCase() !== 'crypto')
+    .map(([k, v]) => [k.toLowerCase(), v])
+);
+
+// The packages to install for names as code imports them: "sklearn" is
+// scikit-learn (the "sklearn" package on PyPI only fails). Extras and
+// versions are kept. { specs, notes } (notes: the names changed). Same as
+// runtime/tandem_runtime/envs.py package_names.
+export function packageNames(specs) {
+  const notes = [];
+  const out = specs.map((spec) => {
+    const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)([\s\S]*)$/.exec(spec.trim());
+    if (!m) return spec;
+    const [, name, rest] = m;
+    const real = IMPORT_TO_PACKAGE[name] || IMPORT_TO_PACKAGE_LOWER[name.toLowerCase()];
+    if (real && real.toLowerCase() !== name.toLowerCase()) {
+      notes.push(`${name} is the name you import; the package is ${real}.`);
+      return real + rest;
+    }
+    return spec;
+  });
+  return { specs: out, notes };
+}
+
 // A package name, optional extras and an optional version: nothing else
 // (no pip/micropip options, no URLs).
 export const PACKAGE_SPEC =

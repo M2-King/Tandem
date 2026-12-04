@@ -480,7 +480,12 @@ def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cl
             kind, command, _ = job_plan(body)
         except envs.EnvError as exc:
             env_error(exc)
-        return {"kind": kind, "command": command, "cwd": str(scope_settings_root(body.get("scope")))}
+        out = {"kind": kind, "command": command, "cwd": str(scope_settings_root(body.get("scope")))}
+        if kind == "install" and isinstance(body.get("packages"), list):
+            notes = envs.package_names([str(p) for p in body["packages"]])[1]
+            if notes:
+                out["note"] = " ".join(notes)
+        return out
 
     async def start_job(message: dict, send) -> None:
         job_id = str(message.get("id"))

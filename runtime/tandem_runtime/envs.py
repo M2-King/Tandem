@@ -405,6 +405,32 @@ def missing_imports(root: Path, python: Path) -> list[dict]:
     return missing
 
 
+# Lower-case lookups too ("pil" for PIL), except where the lower-case name is
+# a different package on PyPI ("crypto").
+_IMPORT_TO_PACKAGE_LOWER = {k.lower(): v for k, v in IMPORT_TO_PACKAGE.items() if k.lower() not in {"crypto"}}
+_SPEC_NAME = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(.*)$", re.DOTALL)
+
+
+def package_names(specs: list[str]) -> tuple[list[str], list[str]]:
+    """The packages to install for names as code imports them: "sklearn" is
+    scikit-learn on PyPI (the "sklearn" package there only fails). Extras and
+    versions are kept. Returns (specs, notes on the names changed)."""
+    out, notes = [], []
+    for spec in specs:
+        m = _SPEC_NAME.match(spec.strip())
+        if not m:
+            out.append(spec)
+            continue
+        name, rest = m.group(1), m.group(2)
+        real = IMPORT_TO_PACKAGE.get(name) or _IMPORT_TO_PACKAGE_LOWER.get(name.lower())
+        if real and real.lower() != name.lower():
+            out.append(real + rest)
+            notes.append(f"{name} is the name you import; the package is {real}.")
+        else:
+            out.append(spec)
+    return out, notes
+
+
 def install_command(python: Path, packages: list[str] | None = None, requirements: Path | None = None) -> list[str]:
     """The exact pip command for an approved install."""
     ok, reason = can_install_into(python)
@@ -421,7 +447,7 @@ def install_command(python: Path, packages: list[str] | None = None, requirement
     bad = [p for p in specs if not PACKAGE_SPEC.match(p)]
     if bad:
         raise EnvError(f"“{bad[0]}” isn't a package name Tandem can install (for example: numpy or pandas>=2).")
-    return command + specs
+    return command + package_names(specs)[0]
 
 
 def explain_install_failure(log: str) -> str:

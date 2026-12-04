@@ -283,6 +283,17 @@ function fakeAnthropic() {
   const missingText = await page.locator('.env-missing').allInnerTexts();
   check(missingText.length === 1 && missingText[0].includes('tabulate'), `Packages: tabulate is missing; numpy (Pyodide) and stats (the project's own) aren't (${JSON.stringify(missingText)})`);
   check((await page.locator('.env-packages').innerText()).includes('numpy'), 'Packages: numpy is listed as included with Pyodide');
+  // A name as code imports it is the package that provides it: sklearn is scikit-learn.
+  await page.getByLabel('Package name').fill('sklearn');
+  await page.getByRole('button', { name: 'Install…' }).click();
+  await page.locator('.env-command').waitFor({ timeout: 10000 });
+  const sk = await page.locator('.env-approval').innerText();
+  check(
+    (await page.locator('.env-command').innerText()) === 'micropip.install(["scikit-learn"])' && sk.includes('sklearn is the name you import'),
+    `Packages: typing sklearn installs scikit-learn (${sk.replace(/\s+/g, ' ').slice(0, 200)})`
+  );
+  await page.locator('.env-approval').getByRole('button', { name: 'Cancel' }).click();
+  await page.getByLabel('Package name').fill('');
   if (FULL) {
     await page.locator('.env-missing input').first().check();
     await page.getByRole('button', { name: 'Install selected…' }).click();

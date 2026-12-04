@@ -9,7 +9,7 @@ import { createMailbox, writeSlot, SLOT_STDIN, SLOT_COMMAND } from './ipad/mailb
 import { parseTraceback } from './ipad/traceback.js';
 import { createIpadAI } from './ipad/ai.js';
 import { runSelftest } from './ipad/selftest.js';
-import { IMPORT_TO_PACKAGE, PACKAGE_SPEC, PACKAGES_FILE, mergePackages, normName, scanImports } from './ipad/packages.js';
+import { IMPORT_TO_PACKAGE, PACKAGE_SPEC, PACKAGES_FILE, mergePackages, normName, packageNames, scanImports } from './ipad/packages.js';
 import { uid } from '../lib/id.js';
 import tandemRun from '../../runtime/tandem_runtime/support/tandem_run.py?raw';
 import tandemMpl from '../../runtime/tandem_runtime/support/tandem_mpl.py?raw';
@@ -83,7 +83,7 @@ export function createIpadBackend(config) {
     if (!list.length) throw new Error('Choose at least one package.');
     const bad = list.find((p) => !PACKAGE_SPEC.test(p));
     if (bad) throw new Error(`“${bad}” isn't a package name Tandem can install (for example: tabulate or rich>=13).`);
-    return list;
+    return packageNames(list).specs; // sklearn → scikit-learn
   };
   const explainInstall = (text) => {
     if (/Can't find a pure Python 3 wheel|No pure Python wheel|Can't find a pure/i.test(text)) {
@@ -342,11 +342,12 @@ export function createIpadBackend(config) {
     async previewJob(job) {
       if (job.kind !== 'install') throw new Error('On iPad there is one built-in Python: there are no environments to create.');
       const packages = await requestedPackages(job);
+      const renamed = packageNames((job.packages || []).map((p) => String(p).trim()).filter(Boolean)).notes;
       return {
         kind: 'install',
         command: ['micropip.install', ...packages],
         display: `micropip.install([${packages.map((p) => JSON.stringify(p)).join(', ')}])`,
-        note: 'Downloads from PyPI (pypi.org) or Pyodide, and keeps the files in this project (.tandem/packages) so they work offline.',
+        note: `${renamed.length ? `${renamed.join(' ')} ` : ''}Downloads from PyPI (pypi.org) or Pyodide, and keeps the files in this project (.tandem/packages) so they work offline.`,
       };
     },
 
