@@ -27,6 +27,7 @@ import { createLocalBackend } from './runtime/localBackend.js';
 import { createIpadBackend } from './runtime/ipadBackend.js';
 import { RuntimeStatus, DemoBadge } from './components/RuntimeStatus.jsx';
 import NewFileDialog from './components/NewFileDialog.jsx';
+import QuickOpen from './components/QuickOpen.jsx';
 import EnvironmentDialog from './components/EnvironmentDialog.jsx';
 import DatabasePanel from './components/DatabasePanel.jsx';
 import OracleDialog from './components/OracleDialog.jsx';
@@ -286,6 +287,7 @@ export default function App() {
         ? 'No Python interpreter found for this project'
         : null;
   const [newFileOpen, setNewFileOpen] = useState(null); // null, or the kind of file to start with
+  const [quickOpen, setQuickOpen] = useState(false); // ⌘P
   const [oracleDialog, setOracleDialog] = useState(null); // { editing } while the Oracle connection dialog is open
   const [envDialog, setEnvDialog] = useState(null); // { tab, focusModule }
   // Add files…: copy files from elsewhere (any kind) into the project.
@@ -948,8 +950,25 @@ export default function App() {
         setResultsOpen(true);
         return setResultsTab('Terminal');
       case 'toggle-assistant':
-        return toggleAssistant();
+        toggleAssistant();
+        // Opened from the keyboard: straight into the question box.
+        if (!assistantVisible) focusComposer();
+        return undefined;
+      case 'quick-open':
+        return ws.fileOrder.length ? setQuickOpen(true) : undefined;
+      case 'font-bigger':
+        return changeFontSize(1);
+      case 'font-smaller':
+        return changeFontSize(-1);
+      case 'font-reset':
+        return changeFontSize(14 - prefs.fontSize);
       default:
+        if (name.startsWith('tab-')) {
+          // ⌘1–⌘8 the tab at that place, ⌘9 the last, as in browsers.
+          const n = Number(name.slice(4));
+          const path = n === 9 ? tabs.at(-1) : tabs[n - 1];
+          if (path) ws.openFile(path);
+        }
         return undefined;
     }
   };
@@ -957,6 +976,27 @@ export default function App() {
     const onCommand = (e) => commandRef.current?.(String(e.detail || ''));
     window.addEventListener('tandem:command', onCommand);
     return () => window.removeEventListener('tandem:command', onCommand);
+  }, []);
+  // The same keys from the page, for the desktop app and a keyboard on the
+  // iPad: Ctrl/⌘+P opens a file by name, Ctrl+Tab and Ctrl+Shift+Tab go to
+  // the next and previous tab, and Ctrl/⌘+1–9 to a tab by its place.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.defaultPrevented || e.altKey || document.querySelector('.dialog')) return;
+      const mod = e.metaKey || e.ctrlKey;
+      let command = null;
+      // (Ctrl+P in the Terminal stays the shell's: the previous command.)
+      const inShell = e.ctrlKey && !e.metaKey && document.activeElement?.closest?.('.terminal-host');
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'p' && !inShell) command = 'quick-open';
+      else if (e.ctrlKey && !e.metaKey && e.key === 'Tab') command = e.shiftKey ? 'previous-tab' : 'next-tab';
+      else if (mod && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) command = `tab-${e.code.slice(5)}`;
+      if (!command) return;
+      e.preventDefault();
+      e.stopPropagation();
+      commandRef.current?.(command);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, []);
 
   // Point out new charts without switching tabs on the user.
@@ -1702,6 +1742,7 @@ export default function App() {
           }}
         />
       )}
+      {quickOpen && <QuickOpen paths={ws.fileOrder} onOpen={(path) => openFile(path)} onClose={() => setQuickOpen(false)} />}
       {newFileOpen && (
         <NewFileDialog
           existing={ws.fileOrder}

@@ -99,6 +99,12 @@ function fakeAnthropic() {
     nbformat: 4,
     nbformat_minor: 5,
   }));
+  await put('keys.ipynb', JSON.stringify({
+    cells: ['a = 1', 'b = 2\nc = 3', "print('third', a + b)"].map((source, i) => ({ id: `key${i}`, cell_type: 'code', metadata: {}, source, execution_count: null, outputs: [] })),
+    metadata: { kernelspec: { name: 'python3', display_name: 'Python 3', language: 'python' } },
+    nbformat: 4,
+    nbformat_minor: 5,
+  }));
   await put('complete.py', "clean = ' Python '.strip()\n");
   await put('typo.py', 'import json.decodr\n');
   await put('lab.sql', ORACLE_LAB);
@@ -285,6 +291,100 @@ function fakeAnthropic() {
   await page.waitForTimeout(1500);
   const savedNb = JSON.parse((await api('/api/file?path=nb.ipynb')).text);
   check(savedNb.nbformat === 4 && savedNb.cells[1].outputs.some((o) => String(o.text).includes('20.0')), 'notebook: saved as .ipynb with its outputs');
+
+  // A Magic Keyboard in a notebook, as in Jupyter and Colab.
+  await page.getByRole('treeitem', { name: 'keys.ipynb' }).click();
+  await page.locator('.nb-cell[data-cell="3"]').waitFor({ timeout: 20000 });
+  const where = () =>
+    page.evaluate(() => {
+      const c = document.querySelector('.nb-cell.is-selected');
+      const a = document.activeElement;
+      return {
+        cell: Number(c?.dataset.cell),
+        command: !!c?.hasAttribute('data-command'),
+        editing: !!(c && a?.closest('.monaco-editor') && c.contains(a)),
+        cells: document.querySelectorAll('.nb-cell').length,
+        markdown: !!c?.classList.contains('is-markdown'),
+      };
+    });
+  const expectAt = async (want, label) => {
+    let now = await where();
+    for (let i = 0; i < 20 && Object.entries(want).some(([k, v]) => now[k] !== v); i++) {
+      await page.waitForTimeout(100);
+      now = await where();
+    }
+    check(Object.entries(want).every(([k, v]) => now[k] === v), `${label} (${JSON.stringify(now)})`);
+  };
+  const keyCell = (n) => page.locator(`.nb-cell[data-cell="${n}"]`);
+  await keyCell(1).locator('.view-lines').click();
+  await expectAt({ cell: 1, editing: true, command: false }, 'keyboard: click into cell 1 to type');
+  await page.keyboard.press('ArrowDown');
+  await expectAt({ cell: 2, editing: true }, 'keyboard: ↓ on the last line goes into the cell below');
+  await page.keyboard.press('ArrowDown');
+  await expectAt({ cell: 2, editing: true }, 'keyboard: ↓ inside a two-line cell stays in it');
+  await page.keyboard.press('ArrowDown');
+  await expectAt({ cell: 3, editing: true }, 'keyboard: ↓ again goes on to cell 3');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expectAt({ cell: 2, editing: true }, 'keyboard: ↑ comes back into cell 2 at its end (one more ↑ stays in it)');
+  await page.keyboard.press('ArrowUp');
+  await expectAt({ cell: 1, editing: true }, 'keyboard: ↑ on the first line goes into the cell above');
+  await page.keyboard.press('Escape');
+  await expectAt({ cell: 1, command: true, editing: false }, 'keyboard: Escape leaves the cell (command mode)');
+  await page.keyboard.press('b');
+  await expectAt({ cell: 2, cells: 4, command: true }, 'keyboard: B adds a cell below');
+  await page.keyboard.press('d');
+  await page.keyboard.press('d');
+  await expectAt({ cell: 2, cells: 3, command: true }, 'keyboard: D D deletes it');
+  await page.keyboard.press('k');
+  await expectAt({ cell: 1, command: true }, 'keyboard: K selects the cell above');
+  await page.keyboard.press('a');
+  await expectAt({ cell: 1, cells: 4, command: true }, 'keyboard: A adds a cell above');
+  await page.keyboard.press('m');
+  await expectAt({ cell: 1, markdown: true, command: true }, 'keyboard: M makes it Markdown');
+  await page.keyboard.press('d');
+  await page.keyboard.press('d');
+  await page.keyboard.press('j');
+  await expectAt({ cell: 2, cells: 3, command: true }, 'keyboard: D D, then J selects the cell below');
+  await page.keyboard.press('Enter');
+  await expectAt({ cell: 2, editing: true, command: false }, 'keyboard: Enter edits the selected cell');
+  await page.keyboard.press('Shift+Enter');
+  await expectAt({ cell: 3, command: true, editing: false }, 'keyboard: Shift+Enter runs it and selects the next cell');
+  await keyCell(2).locator('.nb-count', { hasText: /\[\d+\]/ }).waitFor({ timeout: 60000 });
+  check((await keyCell(3).locator('.nb-count').innerText()).trim() === '[ ]' && (await keyCell(1).locator('.nb-count').innerText()).trim() === '[ ]', 'keyboard: Shift+Enter ran that cell and no other');
+  await page.keyboard.press('Shift+Enter');
+  await expectAt({ cell: 4, cells: 4, editing: true }, 'keyboard: Shift+Enter on the last cell adds a cell to type in');
+  await keyCell(3).getByText(/NameError/).waitFor({ timeout: 60000 });
+  check(true, "keyboard: and ran the last cell (NameError: cell 1, a = 1, wasn't run)");
+
+  // ⌘P (Ctrl+P), tabs by keyboard, text size from the iPad's menu.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+p');
+  await page.locator('.quick-open input').waitFor({ timeout: 5000 });
+  await page.keyboard.type('typ');
+  check((await page.locator('.quick-open [role="option"]').first().innerText()).startsWith('typo.py'), 'Ctrl/⌘+P: typing part of a name finds the file');
+  await page.keyboard.press('Enter');
+  const activeTab = () => page.locator('.tab-label[aria-selected="true"]').innerText();
+  await page.waitForFunction(() => document.querySelector('.tab-label[aria-selected="true"]')?.textContent.includes('typo.py'));
+  check(!(await page.locator('.quick-open').count()), 'Ctrl/⌘+P: Enter opens it and closes the list');
+  await page.keyboard.press('Control+Tab');
+  const afterTab = await activeTab();
+  check(!afterTab.includes('typo.py'), `Ctrl+Tab: the next tab (${afterTab.trim()})`);
+  await page.keyboard.press('Control+Shift+Tab');
+  check((await activeTab()).includes('typo.py'), 'Ctrl+Shift+Tab: back to the previous tab');
+  await page.keyboard.press('Control+1');
+  const tabs = await page.locator('.tab-label').allInnerTexts();
+  check((await activeTab()) === tabs[0], `Ctrl/⌘+1: the first tab (${tabs[0].trim()})`);
+  const editorFont = () => page.evaluate(() => getComputedStyle(document.querySelector('.monaco-editor .view-lines')).fontSize);
+  const menu = (name) => page.evaluate((n) => window.dispatchEvent(new CustomEvent('tandem:command', { detail: n })), name);
+  const before = await editorFont();
+  await menu('font-bigger');
+  await page.waitForFunction((b) => getComputedStyle(document.querySelector('.monaco-editor .view-lines')).fontSize !== b, before);
+  const bigger = await editorFont();
+  await menu('font-reset');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.monaco-editor .view-lines')).fontSize === '14px');
+  check(parseFloat(bigger) === parseFloat(before) + 1, `⌘= / ⌘0 (iPad menu): text ${before} → ${bigger} → 14px`);
+
   await page.getByRole('treeitem', { name: 'stats.py' }).click();
 
   // Packages: what the code imports, what Pyodide provides, and pure-Python

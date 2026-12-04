@@ -70,7 +70,9 @@ struct TandemApp: App {
 // Menus and keyboard shortcuts for a hardware keyboard (a Magic Keyboard).
 // Registered here so iPadOS lists them while ⌘ is held, and shows them in its
 // menu bar; each one is the page's own action (App.jsx: tandem:command).
-// Text editing keys (⌘C, ⌘V, ⌘Z, ⌘F, ⌘↩ to run a cell) stay with the page.
+// Text editing keys (⌘C, ⌘V, ⌘Z, ⌘F, ⌘↩ to run a cell) stay with the page,
+// and so do a notebook's keys (Escape or ⌘. to leave a cell, then ↑ ↓ A B D D,
+// as in Jupyter) and ⌃Tab between tabs.
 @MainActor
 struct TandemCommands: Commands {
     @ObservedObject var host: AppHost
@@ -81,6 +83,8 @@ struct TandemCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New File") { send("new-file") }
                 .keyboardShortcut("n")
+            Button("Open File…") { send("quick-open") }
+                .keyboardShortcut("p")
             Button("Close Tab") { send("close-tab") }
                 .keyboardShortcut("w")
             Divider()
@@ -113,6 +117,19 @@ struct TandemCommands: Commands {
                 .keyboardShortcut("]", modifiers: [.command, .shift])
             Button("Previous Tab") { send("previous-tab") }
                 .keyboardShortcut("[", modifiers: [.command, .shift])
+            Menu("Go to Tab") {
+                ForEach(1..<10) { n in
+                    Button(n == 9 ? "Last Tab" : "Tab \(n)") { send("tab-\(n)") }
+                        .keyboardShortcut(KeyEquivalent(Character("\(n)")))
+                }
+            }
+            Divider()
+            Button("Bigger Text") { send("font-bigger") }
+                .keyboardShortcut("=")
+            Button("Smaller Text") { send("font-smaller") }
+                .keyboardShortcut("-")
+            Button("Actual Size") { send("font-reset") }
+                .keyboardShortcut("0")
         }
     }
 }

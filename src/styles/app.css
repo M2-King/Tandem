@@ -3959,6 +3959,15 @@ html[data-shell='ipad'][data-windowed='true'] .toolbar {
   background: rgba(255, 255, 255, 0.03);
   box-shadow: inset 3px 0 0 var(--accent, #7c9cf0);
 }
+.nb-cell:focus {
+  outline: none;
+}
+/* Command mode (Escape): the whole cell is outlined, as in Jupyter. */
+.nb-cell.is-selected[data-command] {
+  box-shadow:
+    inset 3px 0 0 var(--accent, #7c9cf0),
+    inset 0 0 0 1px color-mix(in srgb, var(--accent, #7c9cf0) 45%, transparent);
+}
 .nb-gutter {
   display: flex;
   flex-direction: column;
@@ -7433,4 +7442,53 @@ textarea.nbw-input {
 }
 .remote-chip.is-slow .remote-chip-ms {
   color: var(--warning, #e0a43a);
+}
+
+/* ⌘P: open a file by name. */
+.dialog.quick-open {
+  width: 520px;
+  max-height: min(70vh, 520px);
+  padding: 10px;
+  gap: 8px;
+  align-self: flex-start;
+  margin-top: 8vh;
+}
+.quick-open-input {
+  width: 100%;
+}
+.quick-open-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  min-height: 0;
+}
+.quick-open-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  color: var(--text-secondary, var(--text-primary));
+  cursor: pointer;
+}
+.quick-open-list li.is-current {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+.quick-open-name {
+  white-space: nowrap;
+}
+.quick-open-dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+.quick-open-list li.quick-open-none {
+  cursor: default;
+  color: var(--text-muted);
 }

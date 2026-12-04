@@ -22,6 +22,15 @@ struct WebView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         // The page asks; the app shows its own sheet. Nothing secret goes to the page.
         config.userContentController.add(context.coordinator, name: "tandemSSH")
+        // A text field got focus: WebKit may have put the Shortcuts bar back.
+        config.userContentController.add(context.coordinator, name: "tandemFocus")
+        config.userContentController.addUserScript(WKUserScript(source: """
+            document.addEventListener('focusin', (e) => {
+              const t = e.target;
+              if (t && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'))
+                window.webkit.messageHandlers.tandemFocus.postMessage(1);
+            }, true);
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         context.coordinator.lastReload = reloadToken
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
@@ -62,8 +71,17 @@ struct WebView: UIViewRepresentable {
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             // Only from Tandem's own page.
-            guard message.name == "tandemSSH", message.frameInfo.isMainFrame,
-                  message.frameInfo.request.url?.absoluteString.hasPrefix(origin) == true,
+            guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString.hasPrefix(origin) == true else { return }
+            if message.name == "tandemFocus" {
+                // After WebKit has set the field up (it can add the bar's buttons as it does).
+                let view = message.webView as? TandemWebView
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    view?.hideShortcutsBar(reload: true)
+                }
+                return
+            }
+            guard message.name == "tandemSSH",
                   let body = message.body as? [String: Any], let type = body["type"] as? String,
                   ["connect", "disconnect"].contains(type) else { return }
             onSSH(type)
@@ -106,7 +124,7 @@ final class TandemWebView: WKWebView {
 
     // A command from the app's menus or keyboard shortcuts, for the page (App.jsx: tandem:command).
     func command(_ name: String) {
-        guard name.range(of: #"^[a-z-]+$"#, options: .regularExpression) != nil else { return }
+        guard name.range(of: #"^[a-z0-9-]+$"#, options: .regularExpression) != nil else { return }
         evaluateJavaScript("window.dispatchEvent(new CustomEvent('tandem:command', { detail: '\(name)' }))")
     }
 
@@ -115,19 +133,26 @@ final class TandemWebView: WKWebView {
     private var pinned: NSKeyValueObservation?
 
     private var keyboardObserver: NSObjectProtocol?
+    private var keyboardShownObserver: NSObjectProtocol?
 
     // iPadOS's Shortcuts bar (undo, redo, paste; with a hardware keyboard, the
     // floating keyboard button by the text cursor and the input-mode pill in
     // the corner) covers the code being edited. Tandem has its own undo and
     // shortcuts, so its text fields show none: with no button groups, iPadOS
     // shows no bar. The text field that has focus is WebKit's content view,
-    // so its groups are emptied too.
-    func hideShortcutsBar() {
+    // so its groups are emptied too. iPadOS reads them when the field gets
+    // focus, so for the field that has it now, it is told to read them again:
+    // without that, the bar (or, with a Magic Keyboard, its floating button)
+    // stays until the next field.
+    func hideShortcutsBar(reload: Bool = false) {
         var views: [UIView] = [self]
         views += scrollView.subviews.filter { String(describing: type(of: $0)).hasPrefix("WKContent") }
         for view in views {
-            view.inputAssistantItem.leadingBarButtonGroups = []
-            view.inputAssistantItem.trailingBarButtonGroups = []
+            let item = view.inputAssistantItem
+            let had = !item.leadingBarButtonGroups.isEmpty || !item.trailingBarButtonGroups.isEmpty
+            item.leadingBarButtonGroups = []
+            item.trailingBarButtonGroups = []
+            if (had || reload) && view.isFirstResponder { view.reloadInputViews() }
         }
     }
 
@@ -141,6 +166,9 @@ final class TandemWebView: WKWebView {
             // WebKit may set the bar up again when a field gets focus.
             keyboardObserver = NotificationCenter.default.addObserver(
                 forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.hideShortcutsBar() }
+            keyboardShownObserver = NotificationCenter.default.addObserver(
+                forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
             ) { [weak self] _ in self?.hideShortcutsBar() }
         }
         // The page fits itself to the window (and above the keyboard), so the

@@ -41,6 +41,11 @@ export class NotebookSession {
     this.selected = this.nb?.cells[0]?.id || null;
     this.editing = null; // markdown cell being edited
     this.reveal = 0; // bumped when the selection moves by keyboard (scroll it into view)
+    // Keyboard, as in Jupyter and Colab: command mode (Escape) selects cells
+    // without an editor focused; focus asks the selected cell's editor to take
+    // the keyboard (Enter, or arrowing past a cell's first or last line).
+    this.command = false;
+    this.focus = { tick: 0, id: null, at: 'start' }; // the cell whose editor takes the caret; at its 'start' or 'end'
     this.snapshot = this.makeSnapshot();
   }
 
@@ -64,6 +69,8 @@ export class NotebookSession {
       selected: this.selected,
       editing: this.editing,
       reveal: this.reveal,
+      command: this.command,
+      focus: this.focus,
     };
   }
 
@@ -179,6 +186,41 @@ export class NotebookSession {
   setEditing(id) {
     this.editing = id;
     this.emit();
+  }
+
+  // ---------------------------------------------------------------- keyboard
+  // Command mode on (Escape in a cell) or off (typing in one).
+  commandMode(on = true) {
+    if (this.command === on) return;
+    this.command = on;
+    if (on) this.editing = null;
+    this.emit();
+  }
+
+  // Into the selected cell's editor, the caret at its start or end.
+  editSelected(at = 'start') {
+    const cell = this.nb?.cells.find((c) => c.id === this.selected);
+    if (!cell) return;
+    this.command = false;
+    if (cell.cell_type === 'markdown') this.editing = cell.id;
+    this.focus = { tick: this.focus.tick + 1, id: cell.id, at };
+    this.reveal += 1;
+    this.emit();
+  }
+
+  // The cell above (-1) or below (+1): selected, or edited (the caret where
+  // the arrow came from). False at the first or last cell.
+  selectBy(delta, { edit = false } = {}) {
+    const cells = this.nb?.cells || [];
+    const i = cells.findIndex((c) => c.id === this.selected);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= cells.length) return false;
+    this.selected = cells[j].id;
+    this.reveal += 1;
+    if (this.editing && this.editing !== this.selected) this.editing = null;
+    if (edit) this.editSelected(delta < 0 ? 'end' : 'start');
+    else this.emit();
+    return true;
   }
 
   setSource(id, source) {
@@ -429,9 +471,13 @@ export class NotebookSession {
     this.run(id);
     const cells = this.nb.cells;
     const i = cells.findIndex((c) => c.id === id);
-    if (i === cells.length - 1) this.insert('code', { after: id });
-    else {
+    if (i === cells.length - 1) {
+      this.command = false;
+      this.insert('code', { after: id });
+    } else {
       this.reveal += 1;
+      this.command = true; // the keyboard stays on the notebook: Enter edits the cell, Shift+Enter runs it
+      this.editing = null;
       this.select(cells[i + 1].id);
     }
   }

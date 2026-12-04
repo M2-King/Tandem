@@ -92,12 +92,19 @@ export default function CodeEditor({
 
     // Ctrl/Cmd+Enter: run (the selection, or everything) where a run handler
     // is given (SQL); otherwise Monaco's usual "insert line below".
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-      const run = latest.current.onRunShortcut;
-      if (!run) return editor.trigger('keyboard', 'editor.action.insertLineAfter', null);
-      const sel = editor.getSelection();
-      const model = editor.getModel();
-      return run(sel && model && !sel.isEmpty() ? model.getValueInRange(sel) : null);
+    // (An action: Monaco's addCommand keys aren't tied to their editor.)
+    editor.addAction({
+      id: 'tandem.runShortcut',
+      label: 'Run',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
+      keybindingContext: 'editorTextFocus',
+      run: () => {
+        const run = latest.current.onRunShortcut;
+        if (!run) return editor.trigger('keyboard', 'editor.action.insertLineAfter', null);
+        const sel = editor.getSelection();
+        const model = editor.getModel();
+        return run(sel && model && !sel.isEmpty() ? model.getValueInRange(sel) : null);
+      },
     });
 
     // Report edits for the file the *model* belongs to. (Relying on the
