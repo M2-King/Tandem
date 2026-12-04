@@ -95,6 +95,9 @@ final class HostKeyCheck: NIOSSHClientServerAuthenticationDelegate, @unchecked S
     let known: KnownHosts
     let confirm: (HostKeyInfo) async -> Bool
     var refusal: SSHFailure?
+    // The question about a new server's key, while it is asked: a sign-in that
+    // ran out of time meanwhile waits for the answer before trying again.
+    var answer: Task<Bool, Never>?
 
     init(host: String, port: Int, known: KnownHosts, confirm: @escaping (HostKeyInfo) async -> Bool) {
         self.host = host
@@ -111,9 +114,16 @@ final class HostKeyCheck: NIOSSHClientServerAuthenticationDelegate, @unchecked S
             refusal = SSHFailure(final: true, message: "The server's identity changed. \(host) now shows the key \(fingerprint), not the \(previous) Tandem saw before. That can mean someone is intercepting the connection. Tandem didn't connect. If the server was reinstalled, ask its admin to confirm the new key, then forget the server in Tandem and connect again.")
             return validationCompletePromise.fail(refusal!)
         }
+        let known = known
+        let confirm = confirm
+        let asking = Task { () -> Bool in
+            let yes = await confirm(info)
+            if yes { known.remember(info) }
+            return yes
+        }
+        answer = asking
         Task {
-            if await confirm(info) {
-                known.remember(info)
+            if await asking.value {
                 validationCompletePromise.succeed(())
             } else {
                 refusal = SSHFailure(final: true, message: "Not connected: the server's identity wasn't confirmed.")
@@ -311,27 +321,51 @@ final class SSHSession: @unchecked Sendable {
                         onClient: @escaping (SSHClient) -> Void = { _ in }) async throws -> SSHSession {
         let files = try remoteFiles()
         progress("Connecting to \(server.label)…")
-        let check = HostKeyCheck(host: server.host, port: server.port, known: known, confirm: confirm)
         let signIn = try authentication(auth, username: server.username)
-        let client: SSHClient
-        do {
-            client = try await SSHClient.connect(
-                host: server.host,
-                port: server.port,
-                authenticationMethod: signIn.method,
-                hostKeyValidator: .custom(check),
-                reconnect: .never
-            )
-        } catch let failure as SSHFailure {
-            throw failure
-        } catch {
-            if let refusal = check.refusal { throw refusal }
-            let text = String(describing: error)
-            if text.contains("authentication") || text.contains("Authentication") || text.contains("allAuthenticationOptionsFailed") {
-                throw SSHFailure(message: "The server refused the sign-in. Check the username and the password or key." + (signIn.refusalHint.map { " " + $0 } ?? ""))
+        // Citadel gives the whole sign-in 10 seconds (ChannelError.connectTimeout),
+        // the question about a new server's key included: too short on a slow
+        // network (a VPN), or for someone reading the fingerprint. A key once
+        // trusted is remembered at once, so connecting again asks nothing and
+        // usually gets through: up to 3 tries.
+        func open(attempt: Int) async throws -> SSHClient {
+            let check = HostKeyCheck(host: server.host, port: server.port, known: known, confirm: confirm)
+            do {
+                return try await SSHClient.connect(
+                    host: server.host,
+                    port: server.port,
+                    authenticationMethod: signIn.method,
+                    hostKeyValidator: .custom(check),
+                    reconnect: .never
+                )
+            } catch let failure as SSHFailure {
+                throw failure
+            } catch {
+                if let refusal = check.refusal { throw refusal }
+                let timedOut: Bool = {
+                    if let channelError = error as? ChannelError, case .connectTimeout = channelError { return true }
+                    return false
+                }()
+                if timedOut, attempt < 3 {
+                    // Still asked about the server's key: its answer first (trusted, it is
+                    // remembered, so the next try asks nothing).
+                    if let answer = check.answer, !(await answer.value) {
+                        throw SSHFailure(final: true, message: "Not connected: the server's identity wasn't confirmed.")
+                    }
+                    try Task.checkCancellation()
+                    progress("Connecting to \(server.label) again…")
+                    return try await open(attempt: attempt + 1)
+                }
+                let text = String(describing: error)
+                if text.contains("authentication") || text.contains("Authentication") || text.contains("allAuthenticationOptionsFailed") {
+                    throw SSHFailure(message: "The server refused the sign-in. Check the username and the password or key." + (signIn.refusalHint.map { " " + $0 } ?? ""))
+                }
+                if timedOut {
+                    throw SSHFailure(message: "\(server.host) didn't finish signing in, three times (10 seconds each). The network may be very slow: try without a VPN, or again later.")
+                }
+                throw SSHFailure(message: "Couldn't connect to \(server.host) on port \(server.port) (\(error.localizedDescription)).")
             }
-            throw SSHFailure(message: "Couldn't connect to \(server.host) on port \(server.port) (\(error.localizedDescription)).")
         }
+        let client = try await open(attempt: 1)
 
         // Cancel closes this connection while Tandem is set up on the server.
         onClient(client)
