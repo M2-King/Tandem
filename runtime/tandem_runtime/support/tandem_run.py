@@ -131,8 +131,30 @@ def _metrics(namespace):
     return out or None
 
 
+def _did_you_mean(exc):
+    """A misspelt module of an installed package (sklearn.dataset): the closest
+    real name in the message, as Python suggests for misspelt names."""
+    name = getattr(exc, "name", None) or ""
+    if not isinstance(exc, ModuleNotFoundError) or "." not in name or not isinstance(exc.msg, str):
+        return
+    parent, _, last = name.rpartition(".")
+    try:
+        import difflib
+        import importlib
+        import pkgutil
+
+        package = sys.modules.get(parent) or importlib.import_module(parent)
+        names = [m.name for m in pkgutil.iter_modules(getattr(package, "__path__", None) or [])]
+    except Exception:
+        return
+    close = difflib.get_close_matches(last, names, n=1, cutoff=0.6)
+    if close and "Did you mean" not in exc.msg:
+        exc.msg = f"{exc.msg}. Did you mean '{parent}.{close[0]}'?"
+
+
 def _print_exception(exc):
     """Print the traceback as Python would, without this wrapper's frame."""
+    _did_you_mean(exc)
     tb = exc.__traceback__
     hidden = {os.path.abspath(__file__), os.path.abspath(bdb.__file__)}
     while tb is not None and os.path.abspath(tb.tb_frame.f_code.co_filename) in hidden:

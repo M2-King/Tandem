@@ -2702,6 +2702,10 @@ button.proposal-head:focus-visible {
   font-weight: var(--fw-semibold);
   margin-bottom: 2px;
 }
+.callout-hint {
+  margin-top: 4px;
+  color: var(--text-secondary);
+}
 /* Environment dialog: Tandem's environment for all projects */
 .env-everywhere {
   margin: 14px 0 4px;

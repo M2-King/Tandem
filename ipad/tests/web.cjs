@@ -100,6 +100,7 @@ function fakeAnthropic() {
     nbformat_minor: 5,
   }));
   await put('complete.py', "clean = ' Python '.strip()\n");
+  await put('typo.py', 'import json.decodr\n');
   await put('lab.sql', ORACLE_LAB);
   await put('q.sql', "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);\nINSERT INTO notes (body) VALUES ('hi'), ('there');\nSELECT count(*) AS n FROM notes;\n");
   await put('readdb.py', "import sqlite3\nc = sqlite3.connect('practice.db')\nprint('students', c.execute('select count(*) from students').fetchone()[0], 'notes', c.execute('select count(*) from notes').fetchone()[0])\n");
@@ -131,6 +132,17 @@ function fakeAnthropic() {
   await page.getByRole('button', { name: 'End input' }).click();
   await page.getByRole('button', { name: 'Ask AI to fix' }).waitFor({ timeout: 60000 });
   check((await page.locator('.callout-error').innerText()).includes('EOFError in ask.py, line 1'), 'End input: real EOFError with its line');
+
+  // A misspelt module of an installed package (sklearn.dataset): the closest real
+  // name, and no Install button (installing wouldn't help).
+  await page.getByRole('treeitem', { name: 'typo.py' }).click();
+  await run.click();
+  await page.locator('.callout-error', { hasText: 'ModuleNotFoundError' }).waitFor({ timeout: 60000 });
+  const typo = await page.locator('.callout-error').innerText();
+  check(
+    typo.includes("Did you mean 'json.decoder'?") && typo.includes('Installing won’t help') && !(await page.locator('.callout-error').getByRole('button', { name: /^Install/ }).count()),
+    `A misspelt module: a suggestion and no Install button (${typo.replace(/\s+/g, ' ').slice(0, 220)})`
+  );
 
   await page.getByRole('treeitem', { name: 'writes.py' }).click();
   await run.click();

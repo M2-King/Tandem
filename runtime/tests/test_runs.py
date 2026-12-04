@@ -70,6 +70,18 @@ def test_exception_reports_real_traceback_and_line(client, project, python):
     assert {"x", "y"} <= names
 
 
+def test_a_misspelt_module_of_an_installed_package_gets_a_suggestion(client, project, python):
+    # As in "from sklearn.dataset import ..." (sklearn.datasets): the package is
+    # there, the name after it isn't; the message says the closest real one.
+    use_python(project, python)
+    (project / "typo.py").write_text("import json.decodr\n")
+    events, _ = run_script(client, "typo.py")
+    error = first(events, "run.exit")["error"]
+    assert error["type"] == "ModuleNotFoundError"
+    assert error["message"] == "No module named 'json.decodr'. Did you mean 'json.decoder'?"
+    assert error["line"] == 1
+
+
 def test_a_syntax_error_points_at_its_line_too(client, project, python):
     # Python prints no "Traceback" line when the file can't be compiled.
     use_python(project, python)

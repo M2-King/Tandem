@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { REMOTE } from '../runtime/config.js';
+import { importKey } from '../runtime/ipad/packages.js';
 import { X, Play, Loader2, AlertCircle, RotateCcw, MessageSquarePlus, Wrench, Maximize2, ArrowRight, Info, GitCompare, Code2, ChevronRight, Package, Square } from 'lucide-react';
 import IconButton from './IconButton.jsx';
 import FigureView from './FigureView.jsx';
@@ -255,6 +256,12 @@ function OutputView({ session, traceView, notice, run, runTarget, actions }) {
                   {run.error.path ? ` in ${run.error.path}, line ${run.error.line}` : ''}
                 </p>
                 <p>{run.error.explanation}</p>
+                {misspeltModule(run.error) && (
+                  <p className="callout-hint">
+                    {misspeltModule(run.error).parent} is installed, but it has no module {misspeltModule(run.error).name}: check the spelling.
+                    Installing won’t help.
+                  </p>
+                )}
                 {(run.error.path || (missingModule(run.error) && actions.onInstallModule)) && (
                   <div className="callout-actions">
                     {missingModule(run.error) && actions.onInstallModule && (
@@ -561,11 +568,26 @@ function RunsView({ runs, selectedRunId, onSelect, onCompare }) {
 }
 
 
-// The module a ModuleNotFoundError is about (top level), if that's the error.
+// The module to install for a ModuleNotFoundError, when installing helps.
+// "No module named 'sklearn.dataset'": Python imports sklearn first, so
+// sklearn is there and the name after it is wrong (misspeltModule):
+// nothing to install. Namespaces whose parts come from different packages
+// (google.protobuf) aside.
 function missingModule(error) {
   if (error?.type !== 'ModuleNotFoundError') return null;
   const match = /No module named '([^']+)'/.exec(error.message || '');
-  return match ? match[1].split('.')[0] : null;
+  if (!match) return null;
+  const name = match[1];
+  if (!name.includes('.')) return name;
+  const key = importKey(name);
+  return key.includes('.') ? key : null;
+}
+
+// { parent, name } for a module that isn't part of an installed package (a misspelling).
+function misspeltModule(error) {
+  if (error?.type !== 'ModuleNotFoundError' || missingModule(error)) return null;
+  const match = /No module named '([^']+\.[^']+)'/.exec(error.message || '');
+  return match ? { name: match[1], parent: match[1].split('.').slice(0, -1).join('.') } : null;
 }
 
 // terminalBackend: for the Terminal tab (this device's project, or a shared
