@@ -1,8 +1,9 @@
 // node --test src/runtime/ipad/ai.test.mjs
-// Attached files on iPad: checked, and sent in each provider's own format (as ai_chat.py does).
+// Attached files on iPad: checked, and sent in each provider's own format (as ai_chat.py does),
+// or to the project's shared AI (the cowork-ai function).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachmentList, attachmentText, userTurn } from './ai.js';
+import { attachmentList, attachmentText, createIpadAI, OLD_SHARED_AI, userTurn } from './ai.js';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const PDF = 'JVBERi0xLjQKJcOkw7zDtsOfCg==';
@@ -37,4 +38,38 @@ test('each provider gets images and PDFs its own way', () => {
   assert.deepEqual(userTurn('ollama', 'Q', list.slice(0, 1)), { role: 'user', content: 'Q', images: [PNG] });
   assert.throws(() => userTurn('ollama', 'Q', list), /can't read PDFs/);
   assert.deepEqual(userTurn('anthropic', 'Q', []), { role: 'user', content: 'Q' });
+});
+
+test('the shared AI gets the attached files; an older function on the server is pointed out', async (t) => {
+  const sent = [];
+  let reply = { text: 'Seen both.', stop_reason: 'end_turn', model: 'm', shared_by: 'tim', attachments_seen: 2 };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify(reply), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  t.after(() => (globalThis.fetch = realFetch));
+  const ai = createIpadAI({ api: async () => assert.fail('the shared AI needs nothing from this iPad'), token: '', settings: {} });
+  const request = {
+    prompt: 'What is in these?',
+    shared_ai: { url: 'https://example.supabase.co/functions/v1/cowork-ai', token: 'member', apikey: 'publishable', project_id: 'p' },
+    attachments: [
+      { kind: 'image', name: 'a.png', media_type: 'image/png', data: PNG },
+      { kind: 'text', name: 'big.txt', text: 'x'.repeat(200_000), earlier: true },
+      { kind: 'image', name: 'x.svg', media_type: 'image/svg+xml', data: PNG },
+    ],
+  };
+  const result = await ai.assist(request);
+  assert.equal(result.text, 'Seen both.');
+  const { body } = sent[0];
+  assert.equal(body.mode, 'ipad');
+  assert.deepEqual(body.attachments.map((a) => [a.kind, a.name, !!a.earlier]), [['image', 'a.png', false], ['text', 'big.txt', true]]);
+  assert.equal(body.attachments[0].data, PNG);
+  assert.ok(body.attachments[1].text.length < 130_000, 'long text is cut before sending (the function cuts it further)');
+
+  // The function deployed on the server predates attachments: the answer says so.
+  reply = { text: 'Hello.', stop_reason: 'end_turn', model: 'm', shared_by: 'tim' };
+  assert.equal((await ai.assist(request)).text, `Hello.\n\n${OLD_SHARED_AI}`);
+  assert.equal((await ai.assist({ ...request, attachments: [] })).text, 'Hello.');
+  assert.equal(sent[2].body.attachments, undefined);
 });

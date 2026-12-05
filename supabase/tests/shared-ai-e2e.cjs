@@ -12,8 +12,8 @@
 // Checks: A shares from Share › AI for everyone and sees only the key's last
 // characters; B, who has an AI of their own, is asked from AI settings
 // whether to use the shared AI in this project, and then does; B's question is answered
-// by A's AI with A's key, about the shared project's files; a proposed change
-// can be reviewed; B sees how many requests are left and the limit holds;
+// by A's AI with A's key, about the shared project's files, with files B
+// attached from their computer; a proposed change can be reviewed; B sees how many requests are left and the limit holds;
 // after A stops sharing, B's assistant says no AI is connected.
 
 const { chromium } = require('playwright');
@@ -25,6 +25,7 @@ const tag = crypto.randomBytes(3).toString('hex');
 const A = `aishare_${tag}`, B = `aiuse_${tag}`;
 const PASS = `pw-${crypto.randomBytes(9).toString('base64url')}`;
 const KEY = `sk-shared-${crypto.randomBytes(10).toString('hex')}`;
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 let failures = 0;
 const check = (ok, msg) => { console.log((ok ? 'ok   ' : 'FAILED: ') + msg); if (!ok) failures++; };
 const shared = (u) => `${u.replace(/\/?$/, '/')}#/shared`;
@@ -169,6 +170,12 @@ let pa, pb;
   await pb.locator('.monaco-editor .view-lines').first().click();
   await pb.keyboard.press('Control+End');
   await pb.keyboard.type('# note from B');
+  // Files from B's computer, attached to the question.
+  await pb.locator('.composer input[type="file"]').setInputFiles([
+    { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Use DONE to stop.\n') },
+    { name: 'error.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
+  ]);
+  await pb.locator('.composer .attachment-chip').nth(1).waitFor({ timeout: 10000 });
   await ask(pb, 'Explain main.py');
   const answer = await lastAnswer(pb);
   check(answer.includes('main.py prints a greeting.'), 'B’s question is answered by the shared AI');
@@ -177,6 +184,14 @@ let pa, pb;
   const sent = JSON.stringify(req?.body.messages || []);
   check(sent.includes('hello from the shared project') && sent.includes('Explain main.py'), '…about the shared project’s main.py, read on the server');
   check(sent.includes('# note from B'), '…including the edit typed just before asking (saved first)');
+  const turn = req?.body.messages.at(-1).content;
+  const turnText = Array.isArray(turn) ? turn.find((b) => b.type === 'text')?.text || '' : '';
+  check(
+    turnText.includes('<attached-file name="notes.txt">\nUse DONE to stop.\n') &&
+      turn.some((b) => b.type === 'image_url' && b.image_url.url === `data:image/png;base64,${PNG}`),
+    '…and the files B attached: the text in the question, the image as an image part'
+  );
+  check(!answer.includes('older version'), '…and the answer doesn’t say the server’s function is too old for files');
   const system = req?.body.messages[0];
   check(system?.role === 'system' && /inside Tandem/.test(system.content) && /for this project only/.test(system.content), '…with the server’s instructions and the topic rule');
   check(/statistics questions for our course/.test(system?.content || ''), '…and the owner’s “Also allow”');

@@ -441,6 +441,25 @@ def _ask_ollama(cfg: dict, messages: list[dict], timeout: float) -> str:
         raise AssistError("Ollama's answer had no message in it.") from None
 
 
+def _shared_attachments(request: dict) -> list[dict]:
+    """The attached files as the shared AI takes them: a notebook as its cells,
+    text no longer than the function reads (it caps sizes itself)."""
+    out = []
+    for a in _attachments(request):
+        if a["kind"] == "text":
+            body = a["text"]
+            if a["name"].lower().endswith(".ipynb"):
+                body = _notebook_text(body) or body
+            a = {**a, "text": body[:MAX_FILE_CHARS + 1]}
+        out.append(a)
+    return out
+
+
+# The function on the server predates attachments (it answers without them).
+OLD_SHARED_AI = ("_The shared AI on Tandem's server is an older version that doesn't read attached files yet, so this "
+                 "answer doesn't use them._")
+
+
 def _ask_shared(shared: dict, request: dict, timeout: float) -> dict:
     """A shared project's AI, shared by its owner: the cowork-ai Edge Function
     (supabase/functions/cowork-ai) writes the instructions, reads the files
@@ -460,6 +479,9 @@ def _ask_shared(shared: dict, request: dict, timeout: float) -> dict:
         "last_run": request.get("last_run"),
         "history": [{"role": m.get("role"), "text": m.get("text")} for m in (request.get("history") or [])][-8:],
     }
+    attached = _shared_attachments(request)
+    if attached:
+        body["attachments"] = attached
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST", headers={
         "Content-Type": "application/json", "Accept": "application/json",
         "Authorization": f"Bearer {shared.get('token') or ''}", "apikey": str(shared.get("apikey") or ""),
@@ -606,12 +628,11 @@ def assist(settings: AISettings, files: ProjectFiles, request: dict, timeout: fl
     if isinstance(shared, dict):
         # The AI the project's owner shares: the app sends it when it is the
         # one to use (no AI of your own, or chosen for this project).
-        if request.get("attachments"):
-            raise AssistError("The project's shared AI can't read files from your computer yet: remove them from the "
-                              "message (project files from the Files list work), or use your own AI in AI settings.")
         started = time.monotonic()
         answer = _ask_shared(shared, request, timeout)
         result = parse_reply(answer["text"], request, files)
+        if request.get("attachments") and "attachments_seen" not in answer:
+            result["text"] = (result.get("text") or "").rstrip() + "\n\n" + OLD_SHARED_AI
         result["model"] = answer.get("model") or ""
         result["provider"] = f"Shared by {answer.get('shared_by') or 'the owner'}"
         result["shared"] = {k: answer.get(k) for k in ("shared_by", "used_today", "daily_limit", "unlimited")}

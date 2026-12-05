@@ -19,6 +19,10 @@
 //   - Requests per person and per project per day; a failed request doesn't
 //     count; the owner has no limit; the owner sees counts per person,
 //     members don't.
+//   - Files attached from the member's computer: text in the user turn,
+//     images and PDFs as each provider's blocks; checked and capped (count,
+//     image types, size), before anything is counted; earlier ones that
+//     don't fit are left out.
 //   - Outsiders and signed-out requests are refused; OpenAI-compatible
 //     works; after sharing stops, members are told nothing is shared.
 
@@ -30,6 +34,9 @@ const tag = crypto.randomBytes(3).toString('hex');
 const PASS = `pw-${crypto.randomBytes(9).toString('base64url')}`;
 const SECRET_KEY = `sk-ant-test-${crypto.randomBytes(12).toString('hex')}`;
 const MAIN = 'import pandas as pd\nprint("saved main")\n';
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const PDF = 'JVBERi0xLjQKJcOkw7zDtsOfCg==';
+const bigPdf = (mb) => `JVBER${'A'.repeat(Math.round((mb * 1024 * 1024 * 4) / 3) - 5)}`; // about mb MB as a file
 let failures = 0;
 const check = (ok, msg) => {
   console.log((ok ? 'ok   ' : 'FAILED: ') + msg);
@@ -44,7 +51,8 @@ const provider = http.createServer((req, res) => {
   req.on('end', () => {
     const body = JSON.parse(data || '{}');
     seen.push({ path: req.url, key: req.headers['x-api-key'] || (req.headers.authorization || '').replace(/^Bearer /, ''), body });
-    const last = body.messages?.at(-1)?.content || '';
+    const content = body.messages?.at(-1)?.content || '';
+    const last = Array.isArray(content) ? content.filter((b) => b.type === 'text').map((b) => b.text).join('') : content;
     const question = (/Request[^:]*: (.*)$/s.exec(last) || [])[1] || last;
     res.setHeader('content-type', 'application/json');
     if (/please fail/.test(question)) {
@@ -147,6 +155,7 @@ const userTurn = sent.body.messages.at(-1).content;
 check(userTurn.includes('print("saved main")') && userTurn.includes('- main.py') && !/write my essay/.test(JSON.stringify(sent.body.messages)), '…main.py as saved in the project; messages sent by the caller were ignored');
 check(sent.body.max_tokens === 8000, '…and the answer is capped at 8000 tokens (asked for 100000)');
 check(!hasKey(first.data) && first.data.used_today === 1 && first.data.daily_limit === 3, '…the answer says 1 of 3 used today, and has no key');
+check(first.data.attachments_seen === 0 && typeof sent.body.messages.at(-1).content === 'string', '…no files attached: attachments_seen 0, the turn is plain text');
 
 // Only about the project.
 check((await ask(B, project, 'hi', { mode: 'general-chat' })).status === 400, 'a mode the server doesn’t have is refused (400)');
@@ -182,6 +191,53 @@ check(ownerOk && ownerSeen.used_today === 0, 'the owner who shared it has no lim
 const row = ownerSeen.usage?.find((u) => u.username === B.username);
 check(ownerSeen.usage?.length === 1 && row?.today === 3 && row?.week === 3 && ownerSeen.project_used_today === 3, `the owner sees per person: ${B.username} 3 today, 3 this week; project 3 today`);
 
+// Files attached from the member's computer (asked by the owner, who has no limit).
+seen.length = 0;
+const withFiles = await ask(A, project, 'What is wrong here?', {
+  attachments: [
+    { kind: 'image', name: 'error.png', media_type: 'image/png', data: PNG },
+    { kind: 'pdf', name: 'task.pdf', media_type: 'application/pdf', data: PDF },
+    { kind: 'text', name: 'notes.txt', text: 'Use DONE to stop.' },
+    { kind: 'text', name: 'long.log', text: 'q'.repeat(70000) },
+    { kind: 'image', name: 'old.png', media_type: 'image/png', data: PNG, earlier: true },
+  ],
+});
+const filesTurn = seen[0]?.body.messages.at(-1).content;
+check(withFiles.status === 200 && withFiles.data.text === 'anthropic says: What is wrong here?' && withFiles.data.attachments_seen === 5, 'attached files are answered, and the reply says the model got all 5');
+check(Array.isArray(filesTurn) && filesTurn.map((b) => b.type).join() === 'image,document,image,text', '…images and the PDF reach Anthropic as image and document blocks, before the text');
+check(filesTurn?.[0].source.data === PNG && filesTurn?.[0].source.media_type === 'image/png' && filesTurn?.[1].title === 'task.pdf', '…with their data, type and name');
+const filesText = filesTurn?.at(-1).text || '';
+check(filesText.includes('<attached-file name="notes.txt">\nUse DONE to stop.\n</attached-file>') && /not a project file/.test(filesText), '…a text file is in the turn, marked as the developer’s, not a project file');
+check(filesText.includes('(file truncated)') && !filesText.includes('q'.repeat(60001)), '…a long one is cut at 60000 characters');
+check(/old\.png: image attached earlier/.test(filesText) && filesText.includes('print("saved main")'), '…an earlier one is marked as earlier, and the project file still comes');
+const refused = [
+  [Array.from({ length: 9 }, (_, i) => ({ kind: 'text', name: `f${i}.txt`, text: 'x' })), /at most 8 files/],
+  [[{ kind: 'image', name: 'a.svg', media_type: 'image/svg+xml', data: PNG }], /PNG, JPEG, GIF and WebP/],
+  [[{ kind: 'image', name: 'a.png', media_type: 'image/png', data: 'not base64!' }], /didn’t arrive in one piece/],
+  [[{ kind: 'pdf', name: 'fake.pdf', data: PNG }], /fake\.pdf isn’t a PDF/],
+  [[{ kind: 'exe', name: 'a.exe', data: PNG }], /isn’t text, an image or a PDF/],
+  [[{ kind: 'image', name: 'huge.png', media_type: 'image/png', data: 'A'.repeat(6 * 1024 * 1024) }], /too large an image/],
+  [[1, 2, 3].map((i) => ({ kind: 'pdf', name: `p${i}.pdf`, data: bigPdf(3) })), /too large for the shared AI \(9\.0 MB; up to 8 MB together\)/],
+];
+let allRefused = true;
+for (const [attachments, why] of refused) {
+  const r = await ask(B, project, 'look', { attachments });
+  if (r.status !== 400 || !why.test(r.data?.error)) {
+    allRefused = false;
+    console.log('   ', r.status, r.data?.error);
+  }
+}
+check(allRefused && (await usedToday(B)) === 3, 'too many files, other image types, broken data, a fake PDF, other kinds, too large: refused (400) with a sentence, and not counted');
+seen.length = 0;
+const earlierLeft = await ask(A, project, 'and now?', {
+  attachments: [
+    { kind: 'image', name: 'now.png', media_type: 'image/png', data: PNG },
+    { kind: 'pdf', name: 'old1.pdf', data: bigPdf(5), earlier: true },
+    { kind: 'pdf', name: 'old2.pdf', data: bigPdf(5), earlier: true },
+  ],
+});
+check(earlierLeft.status === 200 && earlierLeft.data.attachments_seen === 2 && seen[0]?.body.messages.at(-1).content.length === 3, 'earlier files that don’t fit are left out (2 of 3 sent), not refused');
+
 // The limit for the whole project.
 await share(A, { p_api_key: '', p_daily_limit: 50, p_project_daily_limit: 4 });
 check((await ask(B, project, 'fifth')).status === 200, 'with 4 a day for the project: the project’s fourth request is answered');
@@ -201,6 +257,17 @@ seen.length = 0;
 const oaAnswer = await ask(B, project, 'from openai?');
 check(oa.status === 200 && oaAnswer.status === 200 && oaAnswer.data.text === 'openai says: from openai?', 'an OpenAI-compatible provider works too');
 check(seen[0]?.path === '/v1/chat/completions' && seen[0]?.key === 'sk-openai-test-123456' && /inside Tandem/.test(seen[0]?.body.messages[0].content), '…with its key as a Bearer token and the server’s instructions as the system message');
+seen.length = 0;
+const oaFiles = await ask(A, project, 'files for openai', {
+  attachments: [{ kind: 'image', name: 'a.png', media_type: 'image/png', data: PNG }, { kind: 'pdf', name: 'b.pdf', data: PDF }],
+});
+const oaTurn = seen[0]?.body.messages.at(-1).content;
+check(
+  oaFiles.status === 200 && oaTurn?.[0].type === 'text' &&
+    JSON.stringify(oaTurn?.[1]) === JSON.stringify({ type: 'image_url', image_url: { url: `data:image/png;base64,${PNG}` } }) &&
+    JSON.stringify(oaTurn?.[2]) === JSON.stringify({ type: 'file', file: { filename: 'b.pdf', file_data: `data:application/pdf;base64,${PDF}` } }),
+  '…and gets attached images and PDFs as image_url and file parts'
+);
 
 // Stop sharing.
 check((await rpc(B, 'cowork_stop_ai_share', { p_project: project })).status === 403, 'a member can’t stop the sharing (403)');

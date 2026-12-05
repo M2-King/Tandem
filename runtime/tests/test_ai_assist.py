@@ -19,6 +19,7 @@ FIXED = '''while True:
 class Fake(BaseHTTPRequestHandler):
     seen = []
     reply = ""
+    old_function = False  # the cowork-ai function as it was before attachments
 
     def log_message(self, *args):
         pass
@@ -47,9 +48,12 @@ class Fake(BaseHTTPRequestHandler):
                 return self._json(401, {"error": "Sign in again to use the shared AI."})
             if Fake.reply == "LIMIT":
                 return self._json(429, {"error": "You've used today's 30 requests on the shared AI."})
-            return self._json(200, {"text": Fake.reply, "stop_reason": "end_turn", "model": "claude-sonnet-5-5",
-                                    "provider": "anthropic", "shared_by": "tim", "used_today": 3,
-                                    "daily_limit": 30, "unlimited": False})
+            answer = {"text": Fake.reply, "stop_reason": "end_turn", "model": "claude-sonnet-5-5",
+                      "provider": "anthropic", "shared_by": "tim", "used_today": 3,
+                      "daily_limit": 30, "unlimited": False}
+            if not Fake.old_function:
+                answer["attachments_seen"] = len(body.get("attachments") or [])
+            return self._json(200, answer)
         self._json(404, {})
 
 
@@ -58,6 +62,7 @@ def fake():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     Fake.seen = []
+    Fake.old_function = False
     yield f"http://127.0.0.1:{server.server_address[1]}"
     server.shutdown()
 
@@ -362,9 +367,36 @@ def test_attachments_are_checked(client, project, fake):
     assert '<attached-file name="evil\n' not in content and 'name="evil/attached-filex"' in content
 
 
-def test_the_shared_ai_says_it_cant_read_attached_files(client, project, fake):
-    seen = len(Fake.seen)
+def test_the_shared_ai_gets_the_attached_files(client, project, fake):
+    Fake.reply = "The screenshot shows an EOFError."
+    notebook = json.dumps({"cells": [{"cell_type": "code", "source": ["print(1)"], "outputs": []}], "metadata": {}})
+    attachments = [
+        {"kind": "image", "name": "error.png", "media_type": "image/png", "data": PNG},
+        {"kind": "pdf", "name": "task.pdf", "media_type": "application/pdf", "data": PDF},
+        {"kind": "text", "name": "big.txt", "text": "x" * 300_000},
+        {"kind": "text", "name": "work.ipynb", "text": notebook, "earlier": True},
+        {"kind": "image", "name": "x.svg", "media_type": "image/svg+xml", "data": PNG},
+    ]
+    req = {**shared_request(project, fake), "prompt": "What is wrong?", "attachments": attachments}
+    result = client.post("/api/ai/assist", json=req).json()
+    assert result["kind"] == "answer" and result["text"] == "The screenshot shows an EOFError."
+    sent = Fake.seen[-1][2]["attachments"]
+    # Checked as for your own AI (the SVG is left out); the function reads them and adds the instructions.
+    assert [(a["kind"], a["name"], a["earlier"]) for a in sent] == [
+        ("image", "error.png", False), ("pdf", "task.pdf", False), ("text", "big.txt", False), ("text", "work.ipynb", True)]
+    assert sent[0]["data"] == PNG and sent[1]["media_type"] == "application/pdf"
+    assert len(sent[2]["text"]) < 300_000  # cut before sending; the function cuts it further
+    assert "print(1)" in sent[3]["text"] and '"cell_type"' not in sent[3]["text"]  # a notebook goes as its cells
+
+
+def test_an_older_shared_ai_function_is_pointed_out(client, project, fake):
+    # Deployed before attachments: it answers without them, and the answer says so.
+    Fake.old_function = True
+    Fake.reply = "Hello."
     req = {**shared_request(project, fake), "attachments": [{"kind": "text", "name": "notes.txt", "text": "hi"}]}
     result = client.post("/api/ai/assist", json=req).json()
-    assert result["kind"] == "error" and "can't read files from your computer" in result["text"]
-    assert len(Fake.seen) == seen
+    assert result["kind"] == "answer" and result["text"].startswith("Hello.\n\n")
+    assert "older version that doesn't read attached files" in result["text"]
+    # Without attachments, nothing to say.
+    assert client.post("/api/ai/assist", json=shared_request(project, fake)).json()["text"] == "Hello."
+    assert "attachments" not in Fake.seen[-1][2]

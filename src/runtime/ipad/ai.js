@@ -86,6 +86,10 @@ export function attachmentList(request) {
   return out;
 }
 
+// The function on the server predates attachments (it answers without them).
+export const OLD_SHARED_AI =
+  "_The shared AI on Tandem's server is an older version that doesn't read attached files yet, so this answer doesn't use them._";
+
 export function attachmentText(list) {
   const parts = list.map((a) => {
     const when = a.earlier ? 'attached earlier in this conversation' : 'attached to this message';
@@ -329,11 +333,12 @@ export function createIpadAI({ api, token, settings }) {
     // The function writes the instructions and reads the files from the
     // project; this sends the question and what it points at.
     const shared = request.shared_ai;
-    if (request.attachments?.length) {
-      return {
-        kind: 'error',
-        text: "The project's shared AI can't read files from your computer yet: remove them from the message (project files from the Files list work), or use your own AI in AI settings.",
-      };
+    let attached;
+    try {
+      attached = attachmentList(request).map((a) => (a.kind === 'text' ? { ...a, text: a.text.slice(0, MAX_FILE_CHARS + 1) } : a));
+    } catch (e) {
+      if (e instanceof AssistError) return { kind: 'error', text: e.message };
+      throw e;
     }
     let response;
     try {
@@ -350,6 +355,7 @@ export function createIpadAI({ api, token, settings }) {
           paths: Object.keys(request.files || {}).slice(0, 6),
           last_run: request.last_run,
           history: (request.history || []).slice(-8).map((m) => ({ role: m.role, text: m.text })),
+          ...(attached.length ? { attachments: attached } : {}),
         }),
         signal,
       });
@@ -362,8 +368,10 @@ export function createIpadAI({ api, token, settings }) {
     if (data.stop_reason === 'refusal') return { kind: 'error', text: 'The model declined this request.' };
     let text = String(data.text || '');
     if (data.stop_reason === 'max_tokens') text += '\n\n[cut off: the answer was too long]';
+    const result = parseReply(text, request);
+    if (attached.length && data.attachments_seen === undefined) result.text = `${(result.text || '').trimEnd()}\n\n${OLD_SHARED_AI}`;
     return {
-      ...parseReply(text, request),
+      ...result,
       model: data.model,
       provider: `Shared by ${data.shared_by || 'the owner'}`,
       shared: { shared_by: data.shared_by, used_today: data.used_today, daily_limit: data.daily_limit, unlimited: data.unlimited },

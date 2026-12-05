@@ -11,6 +11,10 @@
 //     it can't send instructions of its own. New abilities are new modes.
 //   - The files come from the project, read on the server; asking about a
 //     file that isn't saved in the project is refused.
+//   - Files the member adds to a message from their own computer (📎, dragged
+//     in, pasted: text, images, PDFs) come with the request and are marked as
+//     theirs. They go to the model and nowhere else (nothing is stored), at
+//     most 8 per request and 8 MB of images and PDFs together.
 //   - Every mode carries the topic rule (only this project), then the
 //     owner's own rules ("Also allow" in Share).
 //   - Sizes are capped (question, history, output, answer), and the database
@@ -19,8 +23,11 @@
 //   POST /functions/v1/cowork-ai
 //   Authorization: Bearer <the member's access token>
 //   { project_id, mode, prompt, intent?, context?, active_path?, paths: [..],
-//     last_run?: { path, status, exit_code, error, output }, history?: [{ role, text }] }
-//   → 200 { text, stop_reason, model, provider, shared_by, used_today, daily_limit, unlimited }
+//     last_run?: { path, status, exit_code, error, output }, history?: [{ role, text }],
+//     attachments?: [{ kind: 'text', name, text, earlier? }
+//                  | { kind: 'image' | 'pdf', name, media_type, data (base64), earlier? }] }
+//   → 200 { text, stop_reason, model, provider, shared_by, used_today, daily_limit, unlimited,
+//           attachments_seen (how many attached files the model got) }
 //   → 4xx/5xx { error }   (a sentence to show)
 //
 // Deploy: Supabase dashboard → Edge Functions → Deploy a new function → Via
@@ -39,6 +46,11 @@ const MAX_HISTORY = 8; // earlier messages
 const MAX_HISTORY_CHARS = 2000; // each
 const MAX_FILE_CHARS = 60000; // each file sent to the model
 const MAX_OUTPUT_CHARS = 4000; // the last run's output
+const MAX_ATTACHMENTS = 8; // files from the member's computer, this message's and earlier ones
+const MAX_ATTACHED_MB = 8; // their images and PDFs together (file size)
+const MAX_IMAGE_MB = 3.75; // each image (the app makes them smaller before sending)
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const TIMEOUT_MS = 280000;
 // Models that take Anthropic's server-side refusal fallback.
 const FALLBACK_MODELS = new Set(['claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5']);
@@ -91,12 +103,93 @@ function checkRequest(body) {
   if (body.prompt.length > MAX_PROMPT) return `Keep the question under ${MAX_PROMPT} characters for the shared AI.`;
   if (body.paths !== undefined && (!Array.isArray(body.paths) || body.paths.some((p) => typeof p !== 'string'))) return 'Which files?';
   if ((body.paths || []).length > 6) return 'Ask about at most 6 files at a time.';
+  if (body.attachments != null && (!Array.isArray(body.attachments) || body.attachments.length > 50)) return 'Which attached files?';
   return null;
 }
 
+const megabytes = (base64) => (base64.length * 3) / 4 / (1024 * 1024);
+
+// The files the member attached, checked: { list } or { problem } (a sentence).
+// This message's files come first; one that can't be sent is refused. Earlier
+// ones (sent again so the model still sees them) are left out if they don't fit.
+function attachments(body) {
+  const given = (body.attachments || []).filter((a) => a && typeof a === 'object');
+  const ordered = [...given.filter((a) => !a.earlier), ...given.filter((a) => a.earlier)];
+  const list = [];
+  let total = 0;
+  for (const a of ordered) {
+    const earlier = !!a.earlier;
+    const name = String(a.name ?? '').replace(/[\x00-\x1f<>"]/g, '').trim().slice(0, 200) || 'file';
+    const refuse = (problem) => (earlier ? null : { problem });
+    if (list.length >= MAX_ATTACHMENTS) {
+      const r = refuse(`Attach at most ${MAX_ATTACHMENTS} files to a message for the shared AI.`);
+      if (r) return r;
+      continue;
+    }
+    if (a.kind === 'text') {
+      if (typeof a.text !== 'string') {
+        const r = refuse(`${name} came without its text.`);
+        if (r) return r;
+        continue;
+      }
+      list.push({ kind: 'text', name, text: a.text.slice(0, MAX_FILE_CHARS + 1), earlier });
+      continue;
+    }
+    const data = typeof a.data === 'string' ? a.data : '';
+    let problem = null;
+    if (a.kind !== 'image' && a.kind !== 'pdf') problem = `${name} isn’t text, an image or a PDF, so the shared AI can’t read it.`;
+    else if (!data || !BASE64.test(data)) problem = `${name} didn’t arrive in one piece. Attach it again.`;
+    else if (a.kind === 'image' && !IMAGE_TYPES.has(a.media_type)) problem = `${name}: the shared AI takes PNG, JPEG, GIF and WebP images.`;
+    else if (a.kind === 'image' && megabytes(data) > MAX_IMAGE_MB) problem = `${name} is too large an image for the shared AI (${megabytes(data).toFixed(1)} MB).`;
+    else if (a.kind === 'pdf' && !data.startsWith('JVBER')) problem = `${name} isn’t a PDF.`; // "%PDF"
+    else if (megabytes(data) + total > MAX_ATTACHED_MB) {
+      problem = `The attached images and PDFs are too large for the shared AI (${(megabytes(data) + total).toFixed(1)} MB; up to ${MAX_ATTACHED_MB} MB together). Remove some, or use your own AI in AI settings.`;
+    }
+    if (problem) {
+      const r = refuse(problem);
+      if (r) return r;
+      continue;
+    }
+    total += megabytes(data);
+    list.push({ kind: a.kind, name, media_type: a.kind === 'pdf' ? 'application/pdf' : a.media_type, data, earlier });
+  }
+  return { list };
+}
+
+// What the model reads about them: text files in full (clipped), images and
+// PDFs by name (their content comes as blocks beside the text).
+function attachmentText(list) {
+  const parts = list.map((a) => {
+    const when = a.earlier ? 'attached earlier in this conversation' : 'attached to this message';
+    if (a.kind !== 'text') return `${a.name}: ${a.kind === 'image' ? 'image' : 'PDF document'} ${when} (shown with this message).`;
+    const body = a.text.length > MAX_FILE_CHARS ? `${a.text.slice(0, MAX_FILE_CHARS)}\n… (file truncated)` : a.text;
+    return `<attached-file name="${a.name}">\n${body}\n</attached-file>\n(${a.name}: ${when}; from the developer's computer, not a project file.)`;
+  });
+  return parts.length ? `Files the developer attached (to change one, propose the project file it belongs in):\n\n${parts.join('\n\n')}` : '';
+}
+
+// The user turn as the provider takes it: images and PDFs as their own blocks.
+function userTurn(provider, text, list) {
+  const blobs = list.filter((a) => a.kind !== 'text');
+  if (!blobs.length) return { role: 'user', content: text };
+  if (provider === 'anthropic') {
+    const blocks = blobs.map((a) => {
+      const source = { type: 'base64', media_type: a.media_type, data: a.data };
+      return a.kind === 'image' ? { type: 'image', source } : { type: 'document', source, title: a.name };
+    });
+    return { role: 'user', content: [...blocks, { type: 'text', text }] };
+  }
+  const blocks = blobs.map((a) => {
+    const url = `data:${a.media_type};base64,${a.data}`;
+    return a.kind === 'image' ? { type: 'image_url', image_url: { url } } : { type: 'file', file: { filename: a.name, file_data: url } };
+  });
+  return { role: 'user', content: [{ type: 'text', text }, ...blocks] };
+}
+
 // The user turn: the project's files and file list (from the project), the
-// last run, what the question points at, and the question.
-function contextMessage(body, files, fileList) {
+// files the member attached, the last run, what the question points at, and
+// the question.
+function contextMessage(body, files, fileList, attached = []) {
   const parts = [`Project files:\n${fileList.slice(0, 300).map((p) => `- ${p}`).join('\n')}`];
   for (const [path, text] of Object.entries(files).slice(0, 6)) {
     const clipped = text.length <= MAX_FILE_CHARS ? text : `${text.slice(0, MAX_FILE_CHARS)}\n# … (file truncated)`;
@@ -106,6 +199,8 @@ function contextMessage(body, files, fileList) {
       .join('\n');
     parts.push(`File ${path} (line numbers added for reference, not part of the file):\n${numbered}`);
   }
+  const attachedText = attachmentText(attached);
+  if (attachedText) parts.push(attachedText);
   const active = str(body.active_path, 255);
   if (active && fileList.includes(active)) parts.push(`The developer has ${active} open.`);
   for (const chip of (Array.isArray(body.context) ? body.context : []).slice(0, 10)) {
@@ -251,6 +346,8 @@ export async function handle(req) {
   const problem = checkRequest(body);
   if (problem) return fail(400, problem);
   const paths = [...new Set(body.paths || [])];
+  const attached = attachments(body);
+  if (attached.problem) return fail(400, attached.problem);
 
   // Checks and counts the request, and reads the files from the project.
   let share;
@@ -264,7 +361,8 @@ export async function handle(req) {
   }
 
   const system = instructions(body.mode, share.extra_rules);
-  const messages = [...history(body), { role: 'user', content: contextMessage(body, share.files || {}, share.file_list || []) }];
+  const text = contextMessage(body, share.files || {}, share.file_list || [], attached.list);
+  const messages = [...history(body), userTurn(share.provider, text, attached.list)];
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
@@ -276,6 +374,7 @@ export async function handle(req) {
       used_today: share.used_today,
       daily_limit: share.daily_limit,
       unlimited: share.unlimited,
+      attachments_seen: attached.list.length,
     });
   } catch (e) {
     // A failed request doesn't count against the person's day.
