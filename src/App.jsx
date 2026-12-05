@@ -28,6 +28,7 @@ import { createIpadBackend } from './runtime/ipadBackend.js';
 import { RuntimeStatus, DemoBadge } from './components/RuntimeStatus.jsx';
 import NewFileDialog from './components/NewFileDialog.jsx';
 import QuickOpen from './components/QuickOpen.jsx';
+import { MAX_ATTACHMENTS, readAttachment } from './lib/attachments.js';
 import EnvironmentDialog from './components/EnvironmentDialog.jsx';
 import DatabasePanel from './components/DatabasePanel.jsx';
 import OracleDialog from './components/OracleDialog.jsx';
@@ -481,6 +482,9 @@ export default function App() {
       if (assistant.busy) return;
       if (!options.kind) aiActionsRef.current?.skipWaiting(); // a new request: what still waits is skipped
       const context = options.context ?? assistant.draftContext;
+      // Only files, no words: ask about them.
+      const attachedCount = context.filter((c) => c.type === 'attachment' || c.type === 'file').length;
+      if (!prompt.trim() && attachedCount) prompt = attachedCount === 1 ? 'Have a look at the attached file.' : 'Have a look at the attached files.';
       if (!options.context) assistant.clearContext();
       showAssistant();
       const result = await assistant.send({ prompt, intent: options.kind === 'results' ? 'results' : options.intent, context, kind: options.kind, step: options.step });
@@ -495,6 +499,51 @@ export default function App() {
   );
   const sendPromptRef = useRef(sendPrompt);
   sendPromptRef.current = sendPrompt;
+
+  // Files added to the next message (📎, dropped on the assistant, pasted):
+  // from this computer, or a project file dragged from the Files list.
+  const [attaching, setAttaching] = useState(false);
+  const attachFiles = async (files) => {
+    const room = MAX_ATTACHMENTS - assistant.draftContext.filter((c) => c.type === 'attachment' || c.type === 'file').length;
+    if (room <= 0) return notify(`At most ${MAX_ATTACHMENTS} files per message.`);
+    if (files.length > room) notify(`Only ${room} more file${room === 1 ? '' : 's'} fit in this message.`);
+    setAttaching(true);
+    try {
+      for (const file of files.slice(0, room)) {
+        const { chip, error } = await readAttachment(file);
+        if (error) notify(error);
+        else assistant.addContext(chip);
+      }
+    } finally {
+      setAttaching(false);
+      composerRef.current?.focus();
+    }
+  };
+  const attachPath = async (path) => {
+    if (assistant.draftContext.filter((c) => c.type === 'attachment' || c.type === 'file').length >= MAX_ATTACHMENTS) {
+      return notify(`At most ${MAX_ATTACHMENTS} files per message.`);
+    }
+    const name = path.split('/').pop();
+    if (typeof ws.files[path] === 'string') {
+      // A project file: the assistant reads it from the project, as it is now.
+      assistant.addContext({ type: 'file', path, label: path });
+      return composerRef.current?.focus();
+    }
+    setAttaching(true);
+    try {
+      const bytes = await backend?.readRaw?.(path);
+      if (!bytes) return notify(`Couldn't read ${name}. Drag it in from your computer instead.`);
+      const { chip, error } = await readAttachment(new Blob([bytes]), { name, source: 'project' });
+      if (error) notify(error);
+      else assistant.addContext(chip);
+    } catch (e) {
+      notify(`Couldn't read ${name}: ${e.message}`);
+    } finally {
+      setAttaching(false);
+      composerRef.current?.focus();
+    }
+  };
+  const canAttach = IS_LOCAL && !REMOTE;
 
   const accept = (id, { force = false } = {}) => {
     const p = proposalsRef.current[id];
@@ -1604,6 +1653,9 @@ export default function App() {
             onAIMode={IS_LOCAL && !IS_IPAD ? setAIMode : null}
             actionHandlers={IS_LOCAL && !IS_IPAD ? aiActions : null}
             onRetry={(r) => sendPrompt(r.prompt, { intent: r.intent, context: r.context })}
+            onAttach={canAttach ? attachFiles : null}
+            onAttachPath={canAttach ? attachPath : null}
+            attaching={attaching}
             composerRef={composerRef}
             onClose={closeAssistant}
             onConnectAI={IS_LOCAL && !REMOTE ? openAISettings : null}

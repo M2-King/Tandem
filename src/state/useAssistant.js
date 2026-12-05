@@ -33,6 +33,12 @@ const actionNote = (a) =>
     : `run ${a.path}${a.cells ? ` (cells ${a.cells.join(', ')})` : ''}`;
 const historyText = (m) =>
   m.actions?.length ? `${m.text || ''}\n\n(Asked Tandem to: ${m.actions.map(actionNote).join('; ')}.)`.trim() : m.text;
+// The files a message came with, by name (their content goes separately).
+const attachedNames = (m) => (m.context || []).filter((c) => c.type === 'attachment' || c.type === 'file').map((c) => c.path || c.name);
+const userText = (m) => {
+  const names = attachedNames(m);
+  return names.length ? `${m.text}\n\n(Attached: ${names.join(', ')})` : m.text;
+};
 
 // Conversation, proposals, and the composer's context chips.
 //
@@ -76,13 +82,21 @@ export function useAssistant({ getFiles, getActivePath, onSave, request = sendAs
       try {
         const history = chat.messages
           .filter((m) => (m.role === 'user' || m.status === 'done') && (m.text || m.actions?.length) && m.kind !== 'analysis')
-          .map((m) => ({ role: m.role, text: m.role === 'user' ? m.text : historyText(m) }));
+          .map((m) => ({ role: m.role, text: m.role === 'user' ? userText(m) : historyText(m) }));
+        // Files attached earlier in the conversation (newest first): sent again
+        // while they are still in memory, so follow-up questions can use them.
+        const earlierAttachments = chat.messages
+          .slice(-12)
+          .filter((m) => m.role === 'user')
+          .flatMap((m) => (m.context || []).filter((c) => c.type === 'attachment'))
+          .reverse();
         const result = await request({
           prompt: text,
           intent,
           context,
           files,
           history,
+          earlierAttachments,
           activePath: getActivePath(),
           signal: controller.signal,
           onStage: (label) =>
@@ -200,9 +214,15 @@ export function useAssistant({ getFiles, getActivePath, onSave, request = sendAs
     [setChat]
   );
 
-  // Only one selection chip and one chart chip at a time.
+  // Only one selection chip and one chart chip at a time; files: any number
+  // (a project file once).
   const addContext = useCallback((chip) => {
-    setDraftContext((list) => [...list.filter((c) => c.type !== chip.type), chip]);
+    setDraftContext((list) => [
+      ...list.filter((c) =>
+        chip.type === 'attachment' ? true : chip.type === 'file' ? !(c.type === 'file' && c.path === chip.path) : c.type !== chip.type
+      ),
+      chip,
+    ]);
   }, []);
   const removeContext = useCallback((index) => setDraftContext((list) => list.filter((_, i) => i !== index)), []);
   const clearContext = useCallback(() => setDraftContext([]), []);

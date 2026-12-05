@@ -1,3 +1,5 @@
+import { attachmentsForRequest } from '../lib/attachments.js';
+
 // The real assistant: the local runtime asks the AI model chosen in AI
 // settings. Same result shapes as the demo service (aiService.js), so the
 // review → accept → undo flow is unchanged. Nothing is written or run here:
@@ -9,21 +11,31 @@ const lineText = (l) => (typeof l === 'string' ? l : l?.text ?? '');
 // the project's file list, and the owner's shared AI if there is one (used
 // when this device has no AI of its own). onShared: how much of it is used.
 export function createRealAssistant({ backend, getLastRun, getModelLabel, getShared, onShared }) {
-  return async function sendRealAssistantRequest({ prompt, intent, context, files, activePath, history, signal, onStage }) {
+  return async function sendRealAssistantRequest({ prompt, intent, context, files, activePath, history, earlierAttachments = [], signal, onStage }) {
     // The files the request is about: the open file, plus any file a context chip names.
     const paths = new Set([activePath, ...context.map((c) => c.path)].filter((p) => p && typeof files[p] === 'string'));
     const sent = Object.fromEntries([...paths].map((p) => [p, files[p]]));
-    const target = context.find((c) => c.path)?.path || activePath;
+    const target = context.find((c) => c.path && c.type !== 'file')?.path || activePath;
     const run = getLastRun(target);
+    // Files added from the computer (or a project's images and PDFs).
+    const current = context.filter((c) => c.type === 'attachment');
+    const { attachments, left } = attachmentsForRequest(current, earlierAttachments);
+    if (left.length) {
+      const error = new Error('attachments missing');
+      error.userMessage = `${left.join(', ')} ${left.length === 1 ? 'is' : 'are'} no longer here (the page was reloaded since, or there is too much to send at once). Add ${left.length === 1 ? 'it' : 'them'} again. No files were changed.`;
+      throw error;
+    }
 
-    onStage?.(paths.size ? `Reading ${[...paths].join(', ')}` : 'Reading the project');
+    const reading = [...paths, ...current.map((c) => c.name)];
+    onStage?.(reading.length ? `Reading ${reading.join(', ')}` : 'Reading the project');
     onStage?.(`Asking ${getModelLabel() || 'the AI model'}`);
     const shared = (await getShared?.().catch(() => null)) || {};
     const result = await backend.assist(
       {
         prompt,
         intent,
-        context,
+        context: context.filter((c) => c.type !== 'attachment'),
+        attachments,
         files: sent,
         active_path: activePath,
         history: history.slice(-12),

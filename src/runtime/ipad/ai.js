@@ -56,6 +56,70 @@ class AssistError extends Error {}
 
 const insideProject = (path) => !!path && !path.startsWith('/') && !path.includes('\\') && !path.split('/').includes('..');
 
+// Files the developer added to the message (and earlier ones still sent), as
+// in ai_chat.py: text, images and PDFs, checked.
+const MAX_ATTACHMENTS = 8;
+const MAX_ATTACHED_BYTES = 28 * 1024 * 1024; // images and PDFs, as base64
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+export function attachmentList(request) {
+  const out = [];
+  let total = 0;
+  for (const a of (request.attachments || []).slice(0, MAX_ATTACHMENTS)) {
+    if (!a || typeof a !== 'object') continue;
+    const name = String(a.name || 'file').replace(/[\x00-\x1f<>"]/g, '').slice(0, 200) || 'file';
+    const earlier = !!a.earlier;
+    if (a.kind === 'text' && typeof a.text === 'string') {
+      out.push({ kind: 'text', name, text: a.text, earlier });
+      continue;
+    }
+    if (!['image', 'pdf'].includes(a.kind) || typeof a.data !== 'string' || !a.data || !BASE64.test(a.data)) continue;
+    const mediaType = a.kind === 'pdf' ? 'application/pdf' : a.media_type;
+    if (a.kind === 'image' && !IMAGE_TYPES.has(mediaType)) continue;
+    total += a.data.length;
+    if (total > MAX_ATTACHED_BYTES) {
+      throw new AssistError('The attached images and PDFs are too large to send together (about 20 MB at most). Remove some and ask again.');
+    }
+    out.push({ kind: a.kind, name, media_type: mediaType, data: a.data, earlier });
+  }
+  return out;
+}
+
+export function attachmentText(list) {
+  const parts = list.map((a) => {
+    const when = a.earlier ? 'attached earlier in this conversation' : 'attached to this message';
+    if (a.kind !== 'text') return `${a.name}: ${a.kind === 'image' ? 'image' : 'PDF document'} ${when} (shown with this message).`;
+    const body = a.text.length > MAX_FILE_CHARS ? `${a.text.slice(0, MAX_FILE_CHARS)}\n… (file truncated)` : a.text;
+    return `<attached-file name="${a.name}">\n${body}\n</attached-file>\n(${a.name}: ${when}; from the developer, not a project file.)`;
+  });
+  return parts.length ? `Files the developer attached (to change one, propose the project file it belongs in):\n\n${parts.join('\n\n')}` : '';
+}
+
+// The request as the provider takes it: images and PDFs as their own blocks.
+export function userTurn(provider, text, list) {
+  const blobs = list.filter((a) => a.kind !== 'text');
+  if (!blobs.length) return { role: 'user', content: text };
+  if (provider === 'anthropic') {
+    const blocks = blobs.map((a) => {
+      const source = { type: 'base64', media_type: a.media_type, data: a.data };
+      return a.kind === 'image' ? { type: 'image', source } : { type: 'document', source, title: a.name };
+    });
+    return { role: 'user', content: [...blocks, { type: 'text', text }] };
+  }
+  if (provider === 'openai') {
+    const blocks = blobs.map((a) => {
+      const url = `data:${a.media_type};base64,${a.data}`;
+      return a.kind === 'image' ? { type: 'image_url', image_url: { url } } : { type: 'file', file: { filename: a.name, file_data: url } };
+    });
+    return { role: 'user', content: [{ type: 'text', text }, ...blocks] };
+  }
+  if (blobs.some((a) => a.kind === 'pdf')) {
+    throw new AssistError("Ollama models can't read PDFs. Attach the text instead (or an image of the page), or use an Anthropic or OpenAI model.");
+  }
+  return { role: 'user', content: text, images: blobs.map((a) => a.data) };
+}
+
 function contextMessage(request, projectFiles) {
   const parts = [`Project files:\n${projectFiles.slice(0, 300).map((p) => `- ${p}`).join('\n')}`];
   for (const [path, text] of Object.entries(request.files || {}).slice(0, 6)) {
@@ -67,9 +131,12 @@ function contextMessage(request, projectFiles) {
       .join('\n');
     parts.push(`File ${path} (line numbers added for reference, not part of the file):\n${numbered}`);
   }
+  const attached = attachmentText(attachmentList(request));
+  if (attached) parts.push(attached);
   if (request.active_path) parts.push(`The developer has ${request.active_path} open.`);
   for (const chip of request.context || []) {
-    if (chip.type === 'selection') parts.push(`They selected lines ${chip.startLine}–${chip.endLine} of ${chip.path}.`);
+    if (chip.type === 'file') parts.push(`They added the project file ${chip.path} to the message.`);
+    else if (chip.type === 'selection') parts.push(`They selected lines ${chip.startLine}–${chip.endLine} of ${chip.path}.`);
     else if (chip.type === 'error') parts.push(`They are asking about the error in ${chip.path} at line ${chip.line}.`);
     else if (chip.type === 'chart') parts.push(`They are asking about a chart: ${chip.label}.`);
   }
@@ -220,9 +287,10 @@ export function createIpadAI({ api, token, settings }) {
         }`,
       };
     }
-    const messages = [...history(request), { role: 'user', content: contextMessage(request, await projectPaths(request)) }];
     let text;
     try {
+      const turn = userTurn(provider.provider, contextMessage(request, await projectPaths(request)), attachmentList(request));
+      const messages = [...history(request), turn];
       if (provider.provider === 'anthropic') {
         const params = { model: provider.model, max_tokens: MAX_TOKENS, system: SYSTEM, messages };
         const client = anthropic();
@@ -249,6 +317,7 @@ export function createIpadAI({ api, token, settings }) {
       }
     } catch (e) {
       if (e?.name === 'AbortError' || e instanceof Anthropic.APIUserAbortError) throw e;
+      if (e instanceof AssistError) return { kind: 'error', text: e.message };
       return { kind: 'error', text: anthropicError(e) || e.message };
     }
     return { ...parseReply(text, request), model: provider.model, provider: provider.label };
@@ -260,6 +329,12 @@ export function createIpadAI({ api, token, settings }) {
     // The function writes the instructions and reads the files from the
     // project; this sends the question and what it points at.
     const shared = request.shared_ai;
+    if (request.attachments?.length) {
+      return {
+        kind: 'error',
+        text: "The project's shared AI can't read files from your computer yet: remove them from the message (project files from the Files list work), or use your own AI in AI settings.",
+      };
+    }
     let response;
     try {
       response = await fetch(shared.url, {

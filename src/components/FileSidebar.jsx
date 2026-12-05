@@ -119,6 +119,13 @@ function FileRow({ node, depth, active, onOpen, peers, actions }) {
         style={{ '--depth': depth }}
         data-path={node.path}
         onClick={() => onOpen(node.path)}
+        // Dragged onto the assistant: added to the message.
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.setData('application/x-tandem-path', node.path);
+          e.dataTransfer.setData('text/plain', node.path);
+          e.dataTransfer.effectAllowed = 'copy';
+        }}
       >
         <span className="file-twisty" aria-hidden="true" />
         <Icon size={16} strokeWidth={1.75} aria-hidden="true" className="file-icon" />

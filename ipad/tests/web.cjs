@@ -494,6 +494,40 @@ function fakeAnthropic() {
   await page.waitForTimeout(1500);
   const fixed = await api('/api/file?path=ask.py');
   check(fixed.text.includes('Number or DONE'), 'Ask AI to fix → review → accept: file updated');
+
+  // Files in the chat: 📎 from this device, a project file dragged from the Files list.
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  await page.locator('.composer input[type="file"]').setInputFiles([
+    { name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') },
+    { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Type DONE to stop.\n') },
+  ]);
+  await page.locator('.attachment-chip').nth(1).waitFor({ timeout: 10000 });
+  check(
+    (await page.locator('.attachment-chip').count()) === 2 && (await page.locator('.attachment-chip .attachment-thumb').count()) === 1,
+    'chat: 📎 adds an image (with a preview) and a text file to the message'
+  );
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.setData('application/x-tandem-path', 'stats.py');
+    const el = document.querySelector('.assistant-inner');
+    el.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await page.locator('.composer .context-chip', { hasText: 'stats.py' }).waitFor({ timeout: 5000 });
+  check(true, 'chat: a project file dropped from the Files list is added too');
+  const seenBefore = fake.seen.length;
+  await page.getByRole('textbox', { name: 'Message the assistant' }).fill('What do these show?');
+  await page.keyboard.press('Enter');
+  for (let i = 0; i < 100 && fake.seen.length === seenBefore; i++) await page.waitForTimeout(200);
+  const sentTurn = JSON.parse(fake.seen.at(-1)?.body || '{}').messages?.at(-1);
+  const blocks = Array.isArray(sentTurn?.content) ? sentTurn.content : [];
+  const sentText = blocks.find((b) => b.type === 'text')?.text || '';
+  check(
+    blocks[0]?.type === 'image' && blocks[0].source?.data === PNG && sentText.includes('<attached-file name="notes.txt">\nType DONE to stop.') &&
+      sentText.includes('File stats.py') && sentText.includes('What do these show?'),
+    `chat: the model got the image, the text file and the project file (${blocks.map((b) => b.type).join(', ')})`
+  );
+  check((await page.locator('.msg-user .attachment-chip').count()) === 2 && !(await page.locator('.composer .context-chip').count()), 'chat: the files show in the sent message and leave the composer');
   check(fake.seen.some((s) => s.path.startsWith('/v1/messages') && s.auth.includes(KEY)), 'the app sent the key to the provider');
   check(!bodies.some((b) => b.includes(KEY)), 'the key never reached the page');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);

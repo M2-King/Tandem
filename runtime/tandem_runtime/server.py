@@ -117,6 +117,8 @@ class AssistBody(BaseModel):
     active_path: str | None = None
     last_run: dict | None = None
     history: list[dict] = []
+    # Files added to the message: {kind: text|image|pdf, name, text | media_type and data (base64), earlier?}.
+    attachments: list[dict] = []
     # Shared projects: their file list, and the owner's shared AI if there is one
     # ({url, apikey, token, project_id}: the cowork-ai Edge Function).
     file_list: list[str] | None = None

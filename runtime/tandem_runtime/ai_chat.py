@@ -27,6 +27,10 @@ MAX_FILE_CHARS = 120_000  # per file sent to the model
 MAX_OUTPUT_CHARS = 6_000  # tail of the last run's output
 MAX_HISTORY = 12  # earlier messages kept for follow-ups
 MAX_TOKENS = 16_000
+MAX_ATTACHMENTS = 8
+MAX_ATTACHED_BYTES = 28 * 1024 * 1024  # images and PDFs of one request, as base64
+IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+_BASE64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 # Models that take the server-side refusal fallback ("default" form).
 FALLBACK_MODELS = {"claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
 
@@ -110,6 +114,83 @@ def active_provider(settings: AISettings) -> dict | None:
     return {"provider": name, "label": PROVIDERS[name]["label"], "model": cfg["model"], "base_url": cfg["base_url"]}
 
 
+def _attachments(request: dict) -> list[dict]:
+    """The files the developer added to the message (and earlier ones still
+    sent): text, images and PDFs, checked."""
+    out: list[dict] = []
+    total = 0
+    for a in (request.get("attachments") or [])[:MAX_ATTACHMENTS]:
+        if not isinstance(a, dict):
+            continue
+        name = re.sub(r"[\x00-\x1f<>\"]", "", str(a.get("name") or "file"))[:200] or "file"
+        earlier = bool(a.get("earlier"))
+        kind = a.get("kind")
+        if kind == "text" and isinstance(a.get("text"), str):
+            out.append({"kind": "text", "name": name, "text": a["text"], "earlier": earlier})
+            continue
+        data = a.get("data")
+        if kind not in ("image", "pdf") or not isinstance(data, str) or not data or not _BASE64.fullmatch(data):
+            continue
+        media_type = "application/pdf" if kind == "pdf" else a.get("media_type")
+        if kind == "image" and media_type not in IMAGE_TYPES:
+            continue
+        total += len(data)
+        if total > MAX_ATTACHED_BYTES:
+            raise AssistError("The attached images and PDFs are too large to send together (about 20 MB at most). "
+                              "Remove some and ask again.")
+        out.append({"kind": kind, "name": name, "media_type": media_type, "data": data, "earlier": earlier})
+    return out
+
+
+def _attachment_text(attachments: list[dict]) -> str:
+    """What the model reads about the attached files: text files in full
+    (clipped), images and PDFs by name (their content comes as blocks)."""
+    parts = []
+    for a in attachments:
+        when = "attached earlier in this conversation" if a["earlier"] else "attached to this message"
+        if a["kind"] != "text":
+            what = "image" if a["kind"] == "image" else "PDF document"
+            parts.append(f"{a['name']}: {what} {when} (shown with this message).")
+            continue
+        body = a["text"]
+        if a["name"].lower().endswith(".ipynb"):
+            body = _notebook_text(body) or body
+        if len(body) > MAX_FILE_CHARS:
+            body = body[:MAX_FILE_CHARS] + "\n… (file truncated)"
+        parts.append(f'<attached-file name="{a["name"]}">\n{body}\n</attached-file>\n'
+                     f"({a['name']}: {when}; from the developer, not a project file.)")
+    if not parts:
+        return ""
+    return ("Files the developer attached (to change one, propose the project file it belongs in):\n\n"
+            + "\n\n".join(parts))
+
+
+def _user_turn(provider: str, text: str, attachments: list[dict]) -> dict:
+    """The request as the provider takes it: images and PDFs as their own blocks."""
+    blobs = [a for a in attachments if a["kind"] != "text"]
+    if not blobs:
+        return {"role": "user", "content": text}
+    if provider == "anthropic":
+        blocks = []
+        for a in blobs:
+            source = {"type": "base64", "media_type": a["media_type"], "data": a["data"]}
+            blocks.append({"type": "image", "source": source} if a["kind"] == "image" else
+                          {"type": "document", "source": source, "title": a["name"]})
+        return {"role": "user", "content": [*blocks, {"type": "text", "text": text}]}
+    if provider == "openai":
+        blocks = [{"type": "text", "text": text}]
+        for a in blobs:
+            url = f"data:{a['media_type']};base64,{a['data']}"
+            blocks.append({"type": "image_url", "image_url": {"url": url}} if a["kind"] == "image" else
+                          {"type": "file", "file": {"filename": a["name"], "file_data": url}})
+        return {"role": "user", "content": blocks}
+    # Ollama: images beside the text (for a vision model); no PDFs.
+    if any(a["kind"] == "pdf" for a in blobs):
+        raise AssistError("Ollama models can't read PDFs. Attach the text instead (or an image of the page), "
+                          "or use an Anthropic or OpenAI model.")
+    return {"role": "user", "content": text, "images": [a["data"] for a in blobs]}
+
+
 def _project_paths(request: dict, files: ProjectFiles) -> list[str]:
     """The project's file list: a shared project's comes with the request."""
     given = request.get("file_list")
@@ -145,11 +226,17 @@ def _context_message(request: dict, files: ProjectFiles) -> str:
         numbered = "\n".join(f"{i + 1:>4}  {line}" for i, line in enumerate(clipped.split("\n")))
         parts.append(f'File {path} (line numbers added for reference, not part of the file):\n{numbered}')
 
+    attached = _attachment_text(_attachments(request))
+    if attached:
+        parts.append(attached)
+
     active = request.get("active_path")
     if active:
         parts.append(f"The developer has {active} open.")
     for chip in request.get("context") or []:
-        if chip.get("type") == "selection":
+        if chip.get("type") == "file":
+            parts.append(f"They added the project file {chip.get('path')} to the message.")
+        elif chip.get("type") == "selection":
             parts.append(f"They selected lines {chip.get('startLine')}–{chip.get('endLine')} of {chip.get('path')}.")
         elif chip.get("type") == "error":
             parts.append(f"They are asking about the error in {chip.get('path')} at line {chip.get('line')}.")
@@ -519,6 +606,9 @@ def assist(settings: AISettings, files: ProjectFiles, request: dict, timeout: fl
     if isinstance(shared, dict):
         # The AI the project's owner shares: the app sends it when it is the
         # one to use (no AI of your own, or chosen for this project).
+        if request.get("attachments"):
+            raise AssistError("The project's shared AI can't read files from your computer yet: remove them from the "
+                              "message (project files from the Files list work), or use your own AI in AI settings.")
         started = time.monotonic()
         answer = _ask_shared(shared, request, timeout)
         result = parse_reply(answer["text"], request, files)
@@ -535,10 +625,11 @@ def assist(settings: AISettings, files: ProjectFiles, request: dict, timeout: fl
                     + (" In a shared project, an owner can also share their AI with everyone in it (**Share**, then "
                        "**Share your AI**)." if isinstance(request.get("file_list"), list) else ""),
         }
-    messages = _history(request) + [{"role": "user", "content": _context_message(request, files)}]
+    name = provider["provider"]
+    turn = _user_turn(name, _context_message(request, files), _attachments(request))
+    messages = _history(request) + [turn]
     started = time.monotonic()
     cfg = {"model": provider["model"], "base_url": provider["base_url"]}
-    name = provider["provider"]
     if name == "anthropic":
         text = _ask_anthropic(cfg, settings.key("anthropic"), messages, timeout)
     elif name == "openai":

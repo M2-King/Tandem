@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, Square, X, Check, Loader2, Code2, BarChart3, AlertCircle, ArrowDown, RotateCcw, Sparkles, ChevronRight, MessageSquareText, Wrench, Lightbulb, FileCode2, Table2, History, Users, Package, Play, ShieldCheck, Zap, Hand, CornerDownRight } from 'lucide-react';
+import { ArrowUp, Square, X, Check, Loader2, Code2, BarChart3, AlertCircle, ArrowDown, RotateCcw, Sparkles, ChevronRight, MessageSquareText, Wrench, Lightbulb, FileCode2, Table2, History, Users, Package, Play, ShieldCheck, Zap, Hand, CornerDownRight, Paperclip, FileText, FileImage } from 'lucide-react';
 import Menu, { MenuItem } from './Menu.jsx';
 import { AI_MODES, AI_MODE_ORDER, autoAllowed } from '../state/useAssistantActions.js';
 import TandemMark from './TandemMark.jsx';
@@ -8,10 +8,38 @@ import ProposalCard from './ProposalCard.jsx';
 import IconButton from './IconButton.jsx';
 import { DEMO_PROMPTS } from '../services/aiService.js';
 import { IS_LOCAL, REMOTE } from '../runtime/config.js';
+import { formatSize, MAX_ATTACHMENTS } from '../lib/attachments.js';
 
-const chipIcon = (type) => (type === 'chart' ? BarChart3 : type === 'error' ? AlertCircle : Code2);
+const chipIcon = (type) => (type === 'chart' ? BarChart3 : type === 'error' ? AlertCircle : type === 'file' ? FileCode2 : Code2);
+
+// The carried file types (a project file dragged from the Files list).
+export const PROJECT_PATH_TYPE = 'application/x-tandem-path';
+const carriesFiles = (e) => {
+  const types = Array.from(e.dataTransfer?.types || []);
+  return types.includes('Files') || types.includes(PROJECT_PATH_TYPE);
+};
+
+// A file added to the message: its preview (images) or icon, name and size.
+function AttachmentChip({ chip, onRemove }) {
+  const Icon = chip.kind === 'image' ? FileImage : FileText;
+  const about =
+    chip.kind === 'text' ? `${chip.lines} line${chip.lines === 1 ? '' : 's'}` : chip.kind === 'pdf' ? `PDF, ${formatSize(chip.size)}` : formatSize(chip.size);
+  return (
+    <span className={`context-chip attachment-chip is-${chip.kind}`} title={`${chip.name} · ${about}`}>
+      {chip.thumb ? <img className="attachment-thumb" src={chip.thumb} alt="" /> : <Icon size={14} aria-hidden="true" />}
+      <span className="context-chip-label">{chip.label}</span>
+      <span className="attachment-size">{about}</span>
+      {onRemove && (
+        <button type="button" className="context-chip-remove" aria-label={`Remove ${chip.label}`} onClick={onRemove}>
+          <X size={14} aria-hidden="true" />
+        </button>
+      )}
+    </span>
+  );
+}
 
 function ContextChip({ chip, onRemove, onOpen }) {
+  if (chip.type === 'attachment') return <AttachmentChip chip={chip} onRemove={onRemove} />;
   const Icon = chipIcon(chip.type);
   // A code reference in a sent message is a link back to those lines.
   if (onOpen && chip.type === 'selection' && chip.path && chip.startLine) {
@@ -435,9 +463,11 @@ function EmptyConversation({ onSuggestion, project }) {
   );
 }
 
-const Composer = forwardRef(function Composer({ busy, context, onRemoveContext, onSend, onCancel, suggestions, placeholder }, ref) {
+const Composer = forwardRef(function Composer({ busy, context, onRemoveContext, onSend, onCancel, suggestions, placeholder, onAttach, attaching }, ref) {
   const [text, setText] = useState('');
   const textareaRef = useRef(null);
+  const picker = useRef(null);
+  const attached = context.filter((c) => c.type === 'attachment' || c.type === 'file').length;
 
   // Let the parent focus the textarea (e.g. after "Ask AI").
   useEffect(() => {
@@ -453,8 +483,9 @@ const Composer = forwardRef(function Composer({ busy, context, onRemoveContext, 
     el.style.height = Math.min(el.scrollHeight, 168) + 'px';
   }, [text]);
 
+  const canSend = !!text.trim() || attached > 0;
   const submit = () => {
-    if (busy || !text.trim()) return;
+    if (busy || attaching || !canSend) return;
     onSend(text);
     setText('');
   };
@@ -477,7 +508,7 @@ const Composer = forwardRef(function Composer({ busy, context, onRemoveContext, 
         {context.length > 0 && (
           <div className="composer-context">
             {context.map((c, i) => (
-              <ContextChip key={`${c.type}-${c.label}`} chip={c} onRemove={() => onRemoveContext(i)} />
+              <ContextChip key={c.id || `${c.type}-${c.path || ''}-${c.label}`} chip={c} onRemove={() => onRemoveContext(i)} />
             ))}
           </div>
         )}
@@ -489,6 +520,13 @@ const Composer = forwardRef(function Composer({ busy, context, onRemoveContext, 
           placeholder={placeholder}
           aria-label="Message the assistant"
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            // A screenshot (or files) pasted: added to the message. Text pastes as usual.
+            const files = Array.from(e.clipboardData?.files || []);
+            if (!onAttach || !files.length) return;
+            e.preventDefault();
+            onAttach(files);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -498,6 +536,33 @@ const Composer = forwardRef(function Composer({ busy, context, onRemoveContext, 
         />
         <div className="composer-footer">
           <span className="composer-hint">Enter to send · Shift+Enter for a new line</span>
+          {onAttach && (
+            <>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                aria-hidden="true"
+                tabIndex={-1}
+                onChange={(e) => {
+                  const files = Array.from(e.target.files || []);
+                  e.target.value = '';
+                  if (files.length) onAttach(files);
+                }}
+              />
+              <button
+                type="button"
+                className="attach-btn"
+                aria-label="Add files"
+                data-tooltip={attached >= MAX_ATTACHMENTS ? `At most ${MAX_ATTACHMENTS} files per message` : 'Add files: or drag them here, or paste a screenshot'}
+                disabled={attaching || attached >= MAX_ATTACHMENTS}
+                onClick={() => picker.current?.click()}
+              >
+                {attaching ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <Paperclip size={16} aria-hidden="true" />}
+              </button>
+            </>
+          )}
           {busy ? (
             <button type="button" className="send-btn send-btn-stop" aria-label="Stop generating" data-tooltip="Stop generating" onClick={onCancel}>
               <Square size={12} fill="currentColor" aria-hidden="true" />
@@ -508,7 +573,7 @@ const Composer = forwardRef(function Composer({ busy, context, onRemoveContext, 
               className="send-btn"
               aria-label="Send"
               data-tooltip="Send"
-              disabled={!text.trim()}
+              disabled={!canSend || attaching}
               onClick={submit}
             >
               <ArrowUp size={16} aria-hidden="true" />
@@ -576,8 +641,35 @@ export default function AssistantPanel({
   aiMode,
   onAIMode,
   actionHandlers,
+  onAttach,
+  onAttachPath,
+  attaching,
 }) {
   const listRef = useRef(null);
+  // Files dragged over the assistant: from this computer, or a project file
+  // from the Files list. Dropped, they are added to the message.
+  const [dropping, setDropping] = useState(false);
+  const dropProps = onAttach
+    ? {
+        onDragOver: (e) => {
+          if (!carriesFiles(e)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          setDropping(true);
+        },
+        onDragLeave: (e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false);
+        },
+        onDrop: (e) => {
+          if (!carriesFiles(e)) return;
+          e.preventDefault();
+          setDropping(false);
+          const path = e.dataTransfer.getData(PROJECT_PATH_TYPE);
+          if (path) onAttachPath?.(path);
+          else onAttach(Array.from(e.dataTransfer.files || []));
+        },
+      }
+    : {};
   const contentRef = useRef(null);
   const atBottom = useRef(true);
   const lastScrollTop = useRef(0);
@@ -656,7 +748,14 @@ export default function AssistantPanel({
   };
 
   return (
-    <section className="assistant-inner" aria-label="AI assistant">
+    <section className={`assistant-inner${dropping ? ' is-dropping' : ''}`} aria-label="AI assistant" {...dropProps}>
+      {dropping && (
+        <div className="assistant-drop" aria-hidden="true">
+          <Paperclip size={20} />
+          <span>Drop to add to your message</span>
+          <small>Text and code files, images, PDFs</small>
+        </div>
+      )}
       <div className="panel-header">
         <span className="panel-title">Assistant</span>
         {REMOTE ? (
@@ -730,6 +829,8 @@ export default function AssistantPanel({
         onCancel={onCancel}
         suggestions={composerSuggestions}
         placeholder={project?.activePath ? `Ask about ${project.activePath.split('/').pop()}…` : 'Ask for a change…'}
+        onAttach={onAttach}
+        attaching={attaching}
       />
     </section>
   );
