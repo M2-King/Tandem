@@ -5,7 +5,7 @@ import { createRemoteCursors } from '../cowork/remoteCursors.js';
 import Editor from '@monaco-editor/react';
 import { monaco as monacoApi } from '../lib/monacoSetup.js';
 import { languageFor } from '../lib/fileTypes.js';
-import { setCompletionContext } from '../lib/pythonCompletion.js';
+import { setPythonContext } from '../lib/pythonLanguage.js';
 
 // Replace a model's text as one undoable edit (Ctrl+Z still works after
 // accepting an AI change or undoing it). Only the part that differs is
@@ -73,11 +73,11 @@ export default function CodeEditor({
   const handleMount = (editor, monaco) => {
     editorRef.current = editor;
 
-    // Code completion: each file's model completes as that file.
+    // Python in the editor (suggestions, hints, problems…): each file's model is that file.
     const registerModel = () => {
       const model = editor.getModel();
       const filePath = latest.current.path;
-      if (model && filePath) setCompletionContext(model, () => ({ path: filePath }));
+      if (model && filePath) setPythonContext(model, () => ({ path: filePath }));
     };
     registerModel();
     editor.onDidChangeModel(registerModel);
@@ -300,12 +300,12 @@ export default function CodeEditor({
     return () => clearTimeout(timer);
   }, [flash, mounted, path]);
 
-  // Move the cursor to a line (e.g. "Go to line 7" from an error).
+  // Move the cursor to a line (e.g. "Go to line 7" from an error, or a definition).
   useEffect(() => {
     if (!mounted || !revealRequest || revealRequest.path !== path) return;
     const editor = editorRef.current;
     editor.revealLineInCenter(revealRequest.line);
-    editor.setPosition({ lineNumber: revealRequest.line, column: 1 });
+    editor.setPosition({ lineNumber: revealRequest.line, column: revealRequest.column || 1 });
     editor.focus();
   }, [revealRequest, mounted, path]);
 

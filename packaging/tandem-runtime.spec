@@ -28,6 +28,7 @@ a = Analysis(
     hiddenimports=collect_submodules("uvicorn") + collect_submodules("websockets")
     + collect_submodules("jupyter_client") + collect_submodules("jupyter_core") + collect_submodules("zmq")
     + collect_submodules("jedi") + collect_submodules("parso")
+    + collect_submodules("tandem_runtime.vendor")
     # The Terminal panel on Windows (imported only when a terminal starts).
     + (collect_submodules("winpty") if sys.platform == "win32" else []),
     excludes=["pytest", "numpy", "pandas", "matplotlib", "IPython", "tkinter"],

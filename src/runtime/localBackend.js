@@ -74,9 +74,9 @@ export function createLocalBackend(config, { socket = true } = {}) {
     readFile: (path) => client.api(`/api/file?path=${encodeURIComponent(path)}`),
     writeFile: (path, text, baseHash) => client.api('/api/file', { method: 'PUT', body: { path, text, base_hash: baseHash } }),
     createFile: (path, text = '') => client.api('/api/file', { method: 'POST', body: { path, text } }),
-    // Code completion (Jedi in the runtime, with the project's Python).
-    complete: (request) => client.api('/api/complete', { method: 'POST', body: request }),
-    completionDetail: (request) => client.api('/api/complete/detail', { method: 'POST', body: request }),
+    // Python in the editor (Jedi in the runtime, with the project's Python): kind is
+    // complete, detail, signatures, hover, definition, occurrences or problems.
+    python: (kind, request) => client.api(`/api/python/${kind}`, { method: 'POST', body: request }),
 
     // A project file as bytes (SQLite databases): null if it doesn't exist.
     async readRaw(path) {

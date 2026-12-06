@@ -113,7 +113,7 @@ def test_files(lite):
     assert c.get("/api/raw", params={"path": "data.db"}).content == b"\x00\x01"
     assert c.post("/api/upload", params={"path": "a b%.txt"}, content=b"hey").status_code == 200
     assert (lite["project"] / "a b%.txt").read_bytes() == b"hey"
-    assert c.post("/api/complete", json={"text": "x", "line": 1, "column": 1}).json() == {"items": []}
+    assert c.post("/api/python/complete", json={"text": "x", "line": 1, "column": 1}).json() == {"light": True}
     envs = c.get("/api/envs")
     assert envs.status_code == 501 and "full tools" in envs.json()["detail"]
 

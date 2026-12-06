@@ -798,12 +798,9 @@ class Handler(BaseHTTPRequestHandler):
                 if int(self.headers.get("Content-Length") or 0) > MAX_UPLOAD_BYTES:
                     raise FileError("{} is larger than 25 MB.".format(self.query("path")))
                 return self.reply(200, files.add(self.query("path"), self.body()))
-            if path == "/api/complete" and method == "POST":
+            if path.startswith("/api/python/") and method == "POST":  # the editor's Python help: none here
                 self.body()
-                return self.reply(200, {"items": []})
-            if path == "/api/complete/detail" and method == "POST":
-                self.body()
-                return self.reply(200, {"signature": None, "doc": None})
+                return self.reply(200, {"light": True})
             if path.startswith("/api/"):
                 self.body()
                 what = "Environments and packages" if path.startswith(("/api/envs", "/api/packages", "/api/jobs")) else "Some features"

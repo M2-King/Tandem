@@ -15,8 +15,25 @@ import tandemRun from '../../runtime/tandem_runtime/support/tandem_run.py?raw';
 import tandemMpl from '../../runtime/tandem_runtime/support/tandem_mpl.py?raw';
 import tandemKernel from './ipad/tandem_kernel.py?raw';
 import tandemComplete from './ipad/tandem_complete.py?raw';
+// Python in the editor: the desktop runtime's own code, and the pyflakes it carries.
+import tandemPylang from '../../runtime/tandem_runtime/pylang.py?raw';
+import pyflakesInit from '../../runtime/tandem_runtime/vendor/pyflakes/__init__.py?raw';
+import pyflakesChecker from '../../runtime/tandem_runtime/vendor/pyflakes/checker.py?raw';
+import pyflakesMessages from '../../runtime/tandem_runtime/vendor/pyflakes/messages.py?raw';
 
 const INDEX_URL = '/pyodide/';
+// Written to /tandem in each Python (folders made as needed).
+const SUPPORT = {
+  'tandem_run.py': tandemRun,
+  'tandem_mpl.py': tandemMpl,
+  'tandem_kernel.py': tandemKernel,
+  'tandem_complete.py': tandemComplete,
+  'tandem_pylang.py': tandemPylang,
+  'tandem_vendor/__init__.py': '',
+  'tandem_vendor/pyflakes/__init__.py': pyflakesInit,
+  'tandem_vendor/pyflakes/checker.py': pyflakesChecker,
+  'tandem_vendor/pyflakes/messages.py': pyflakesMessages,
+};
 const STOP_GRACE_MS = 1500;
 
 export function createIpadBackend(config) {
@@ -37,7 +54,7 @@ export function createIpadBackend(config) {
       };
       worker.onerror = (e) => reject(new Error(e.message || 'Python couldn’t start.'));
     });
-    worker.postMessage({ type: 'init', indexURL: INDEX_URL, token: config.token, mailbox, support: { 'tandem_run.py': tandemRun, 'tandem_mpl.py': tandemMpl, 'tandem_kernel.py': tandemKernel, 'tandem_complete.py': tandemComplete } });
+    worker.postMessage({ type: 'init', indexURL: INDEX_URL, token: config.token, mailbox, support: SUPPORT });
     return ready;
   }
   let warm = spawn();
@@ -102,7 +119,7 @@ export function createIpadBackend(config) {
     return 'The install failed. The log above shows why.';
   };
 
-  // Code completion: one long-lived Python with Jedi, started on first use.
+  // Python in the editor: one long-lived Python with Jedi, started on first use.
   let completer = null; // Promise<{ worker }>
   let completeId = 0;
   const completeWaiting = new Map();
@@ -138,8 +155,8 @@ export function createIpadBackend(config) {
 
   const backend = {
     ...base,
-    complete: (request) => askCompleter('complete', request),
-    completionDetail: (request) => askCompleter('detail', request),
+    // Completion, parameter hints, hover, definitions, occurrences, problems (pylang.py).
+    python: (kind, request) => askCompleter(kind, request),
     kind: 'ipad',
 
     async status() {

@@ -34,7 +34,7 @@ import DatabasePanel from './components/DatabasePanel.jsx';
 import OracleDialog from './components/OracleDialog.jsx';
 import SqlResults from './components/SqlResults.jsx';
 import { useSqlWorkspace } from './state/useSqlWorkspace.js';
-import { registerPythonCompletion } from './lib/pythonCompletion.js';
+import { registerPythonLanguage } from './lib/pythonLanguage.js';
 import { isSqlFile } from './lib/fileTypes.js';
 import { isNotebook } from './lib/notebook.js';
 import { closeNotebookSession, notebookSession } from './state/notebookSession.js';
@@ -870,9 +870,25 @@ export default function App() {
       }),
     [openFromOutside, goLocal, update]
   );
-  // Python completion in the editor (Jedi via the runtime, or inside Python on iPad).
+  // Python in the editor, as in VS Code: suggestions, parameter hints, hover
+  // notes, go to definition, rename and problems (Jedi and pyflakes in the
+  // runtime, or inside Python on iPad). A definition in another project file
+  // opens that file at its line.
+  const pythonHooks = useRef(null);
+  pythonHooks.current = {
+    openFile: (path, line, column) => {
+      ws.openFile(path);
+      setReviewingId(null);
+      setRevealRequest({ path, line, column, key: Date.now() });
+    },
+    sharedProject: () => inCowork,
+  };
   useEffect(() => {
-    if (IS_LOCAL) registerPythonCompletion(backend);
+    if (IS_LOCAL)
+      registerPythonLanguage(backend, {
+        openFile: (...args) => pythonHooks.current.openFile(...args),
+        sharedProject: () => pythonHooks.current.sharedProject(),
+      });
   }, []);
 
   // Stop from anywhere: Ctrl/Cmd+F2 (as in PyCharm) or Ctrl/Cmd+. — press

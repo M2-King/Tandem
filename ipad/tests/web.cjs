@@ -443,6 +443,20 @@ function fakeAnthropic() {
     // The list is alphabetical and only the visible rows exist on the page.
     check(/capitalize|casefold|center|count/.test(rows), `completion: str methods after "clean." (${rows.slice(0, 160)})`);
     await page.keyboard.press('Escape');
+    // Parameter hints inside the call: str.split's arguments.
+    await page.keyboard.type('split(');
+    const hints = page.locator('.parameter-hints-widget.visible');
+    await hints.waitFor({ timeout: 60000 });
+    const hintText = await hints.innerText();
+    check(/sep/.test(hintText) && /maxsplit/.test(hintText), `parameter hints: split(sep, maxsplit) (${hintText.replace(/\s+/g, ' ').slice(0, 80)})`);
+    await page.keyboard.press('Escape');
+    // Problems as you type: a name that isn't defined is underlined.
+    await page.keyboard.press('End');
+    await page.keyboard.type('\nprint(nowhere');
+    await page.locator('.monaco-editor .squiggly-warning, .monaco-editor .squiggly-error').first().waitFor({ timeout: 60000 }).then(
+      () => check(true, 'problems: a name that is not defined is underlined'),
+      () => check(false, 'problems: a name that is not defined is underlined')
+    );
   }
 
   // SQL workspace: real SQLite in the page; the database is a file in the project.

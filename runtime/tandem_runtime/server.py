@@ -85,12 +85,13 @@ class AISettingsBody(BaseModel):
     activate: bool | None = None
 
 
-class CompleteBody(BaseModel):
+class PythonBody(BaseModel):
     path: str = ""
     text: str
-    line: int
-    column: int
+    line: int = 1
+    column: int = 0
     name: str | None = None
+    first_line: int = 1  # problems: a notebook cell's first line (the cells above come first)
 
 
 class SelectEnvBody(BaseModel):
@@ -228,20 +229,17 @@ def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cl
         except FileError as exc:
             file_error(exc)
 
-    # ---------------- Code completion ----------------
+    # ---------------- Python in the editor ----------------
+    # Completion, parameter hints, hover, definitions, occurrences, problems.
     # Read-only: Jedi reads the code and asks the project's Python about packages.
 
-    @app.post("/api/complete")
-    def post_complete(body: CompleteBody):
+    @app.post("/api/python/{kind}")
+    def post_python(kind: str, body: PythonBody):
+        if kind not in completion.KINDS:
+            raise HTTPException(404, "Unknown request.")
         if len(body.text) > 2_000_000:
-            return {"items": []}
-        return completion.complete(files.root, interpreter(), body.path, body.text, body.line, body.column)
-
-    @app.post("/api/complete/detail")
-    def post_complete_detail(body: CompleteBody):
-        if len(body.text) > 2_000_000 or not body.name:
-            return {"signature": None, "doc": None}
-        return completion.detail(files.root, interpreter(), body.path, body.text, body.line, body.column, body.name)
+            return {}
+        return completion.answer(kind, files.root, interpreter(), body.model_dump())
 
     @app.get("/api/raw")
     def get_raw(path: str):

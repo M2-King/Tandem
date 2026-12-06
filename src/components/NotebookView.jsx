@@ -20,7 +20,7 @@ import {
 import '../lib/monacoSetup.js';
 import { lineHeightFor } from './CodeEditor.jsx';
 import { bestMime, joinText, stripAnsi } from '../lib/notebook.js';
-import { setCompletionContext } from '../lib/pythonCompletion.js';
+import { setPythonContext } from '../lib/pythonLanguage.js';
 import { createRemoteCursors } from '../cowork/remoteCursors.js';
 import { CursorReportContext, LiveTextContext, cursorOfSelection } from '../cowork/cursorReport.js';
 import { bindModel } from '../cowork/live/monacoBinding.js';
@@ -202,8 +202,8 @@ function CellEditor({ path, language, value, fontSize, autoFocus, focusRequest =
         onMount={(editor, monaco) => {
           editorRef.current = editor;
           monacoRef.current = monaco;
-          // Completion knows the code of the cells above this one.
-          if (completionContext) setCompletionContext(editor.getModel(), completionContext);
+          // Python in the editor knows the code of the cells around this one.
+          if (completionContext) setPythonContext(editor.getModel(), completionContext);
           remote.current = createRemoteCursors(editor, monaco); // with their names, as in files
           if (peers?.length) remote.current.set(peers);
           const fit = () => setHeight(Math.max(lineHeightFor(fontSize) + 16, editor.getContentHeight()));
@@ -375,7 +375,7 @@ const Cell = memo(function Cell({ cell, index, count, path, fontSize, state, sel
             focusRequest={selected ? focusRequest : null}
             onChange={(v) => session.setSource(cell.id, v)}
             onKeys={onKeys}
-            completionContext={code ? () => ({ path, prefix: session.codeBefore(cell.id) }) : null}
+            completionContext={code ? () => ({ path, cell: cell.id, ...session.codeAround(cell.id) }) : null}
             peers={peers}
             onCursor={reportCursor ? (cursor) => reportCursor(path, cursor, cell.id) : null}
             live={live}

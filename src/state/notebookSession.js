@@ -169,12 +169,19 @@ export class NotebookSession {
     this.nb = { ...this.nb, cells: this.nb.cells.map((c) => (c.id === id ? fn(c) : c)) };
   }
 
-  // The code of the code cells above this one (for completion).
-  codeBefore(id) {
-    const cells = this.nb?.cells || [];
-    const index = cells.findIndex((c) => c.id === id);
-    const before = cells.slice(0, Math.max(0, index)).filter((c) => c.cell_type === 'code');
-    return before.length ? `${before.map((c) => c.source.replace(/^\s*[%!].*$/gm, '')).join('\n')}\n` : '';
+  // The notebook's code as one script, for the Python language features
+  // (pythonLanguage.js): the code cells above this one (prefix; IPython lines
+  // such as %magic and !shell left blank) and below it (suffix), and how many
+  // lines each of those cells has, so a line of the script can be found in its
+  // cell again.
+  codeAround(id) {
+    const code = (this.nb?.cells || []).filter((c) => c.cell_type === 'code');
+    const at = code.findIndex((c) => c.id === id);
+    const text = (c) => c.source.replace(/^\s*[%!].*$/gm, '');
+    const part = (cells) => ({ text: cells.map(text).join('\n'), cells: cells.map((c) => ({ id: c.id, lines: c.source.split('\n').length })) });
+    const before = part(at < 0 ? [] : code.slice(0, at));
+    const after = part(at < 0 ? [] : code.slice(at + 1));
+    return { prefix: before.cells.length ? `${before.text}\n` : '', suffix: after.text, before: before.cells, after: after.cells };
   }
 
   // ---------------------------------------------------------------- editing

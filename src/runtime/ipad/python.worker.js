@@ -83,7 +83,11 @@ async function init(message) {
   pyodide = await loadPyodide({ indexURL: message.indexURL, env: { HOME: '/home/pyodide' } });
   pyodide.setInterruptBuffer(new Int32Array(mailbox.interrupt));
   pyodide.FS.mkdirTree('/tandem');
-  for (const [name, text] of Object.entries(support)) pyodide.FS.writeFile(`/tandem/${name}`, text);
+  for (const [name, text] of Object.entries(support)) {
+    const folder = name.includes('/') ? name.slice(0, name.lastIndexOf('/')) : '';
+    if (folder) pyodide.FS.mkdirTree(`/tandem/${folder}`);
+    pyodide.FS.writeFile(`/tandem/${name}`, text);
+  }
   const python = pyodide.runPython('import sys, platform; platform.python_version()');
   const stdlib = JSON.parse(pyodide.runPython('import json; json.dumps(sorted(set(sys.stdlib_module_names) | set(sys.builtin_module_names)))'));
   post({ type: 'ready', python, pyodide: pyodide.version, stdlib });
@@ -436,7 +440,8 @@ async function kernelExecute({ cell, code }) {
 }
 
 // ---------------------------------------------------------------- completion
-// Completion mode: this worker answers "what can follow here?" with Jedi.
+// Editor mode: this worker answers the editor's Python questions (what can
+// follow here, parameter hints, hover, definitions, problems) with Jedi.
 let completer = null;
 
 async function completeInit() {
@@ -452,10 +457,7 @@ async function completeRequest({ id, kind, request }) {
   try {
     // Packages the code imports (numpy, …) are loaded so Jedi can read them.
     await pyodide.loadPackagesFromImports(request.text, { messageCallback: () => {}, errorCallback: () => {} }).catch(() => {});
-    const json =
-      kind === 'detail'
-        ? completer.detail(request.path, request.text, request.line, request.column, request.name)
-        : completer.complete(request.path, request.text, request.line, request.column);
+    const json = completer.answer(kind, JSON.stringify(request));
     post({ type: 'complete-result', id, result: JSON.parse(json) });
   } catch (e) {
     post({ type: 'complete-result', id, error: String(e?.message || e) });

@@ -115,6 +115,19 @@ libraries.
 Metrics appear only if your program keeps them in a variable named `results`
 (`{model: {"MAE": .., "RMSE": .., "R2": ..}}` or a DataFrame). Notebooks are not connected yet. Progress is tracked in `docs/runtime-checklist.md`.
 
+### Python in the editor
+
+As in VS Code with Pylance:
+- Every name is suggested as you type and filtered as you type. The one in focus shows its signature and notes beside the list.
+- A call gets parameter hints with each argument's notes (pandas' `read_csv` lists `sep`, `header`, …).
+- Resting the pointer on a name shows its notes.
+- Go to definition (⌘/Ctrl+click or F12): another project file opens in its tab, and a library's code opens in a peek.
+- The uses of a name are highlighted, and **Rename** (F2) changes them all.
+- Problems are underlined as you type: syntax errors, names that aren't defined, and imports that can't be found. Unused imports are faded.
+- Notebook cells know the cells above them.
+
+Your code is read with Jedi and pyflakes, and the project's own Python is asked about its installed packages. Nothing in the project runs. On iPad the same engine runs inside Tandem's Python.
+
 ### Safety
 
 The runtime is a **local runtime for your own projects, not a sandbox**: code
@@ -131,6 +144,8 @@ Do not use it to run code you don't trust. What it does protect:
   run ends if the runtime itself dies.
 - Only one script runs at a time per project.
 - AI-proposed changes are never run automatically; you review, accept, then run.
+- The editor's Python features never run the project's code. A library's notes
+  come from its installed copy, never from a module in the project folder.
 
 Restarting `tandem` creates a new session key, so reload the page afterwards.
 

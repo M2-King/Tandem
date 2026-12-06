@@ -4,6 +4,8 @@
 // language workers (validation, completion), loaded when such a file opens.
 import * as monaco from 'monaco-editor';
 import { loader } from '@monaco-editor/react';
+import { StandaloneServices } from 'monaco-editor/editor/standalone/browser/standaloneServices.js';
+import { IStorageService } from 'monaco-editor/platform/storage/common/storage.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import JsonWorker from 'monaco-editor/language/json/json.worker?worker';
 import CssWorker from 'monaco-editor/language/css/css.worker?worker';
@@ -116,5 +118,30 @@ loader.config({ monaco });
 if (document.fonts && document.fonts.ready) {
   document.fonts.ready.then(() => monaco.editor.remeasureFonts());
 }
+
+// A suggestion's notes (signature and documentation) show beside the list, as
+// in VS Code once they are opened; hiding them (Ctrl+Space or the arrow on a
+// suggestion) is remembered. Monaco keeps that choice only until Tandem closes.
+const NOTES_KEY = 'tandem.suggestionNotes';
+let notesSet = false;
+monaco.editor.onDidCreateEditor(() => {
+  if (notesSet) return;
+  notesSet = true;
+  try {
+    const storage = StandaloneServices.get(IStorageService);
+    let shown = true;
+    try {
+      shown = localStorage.getItem(NOTES_KEY) !== 'hidden';
+    } catch {}
+    storage.store('expandSuggestionDocs', shown, 0 /* profile */, 0 /* user */);
+    storage.onDidChangeValue(0, 'expandSuggestionDocs')(() => {
+      try {
+        localStorage.setItem(NOTES_KEY, storage.getBoolean('expandSuggestionDocs', 0, true) ? 'shown' : 'hidden');
+      } catch {}
+    });
+  } catch {
+    // An internal of Monaco moved: the notes open with Ctrl+Space instead.
+  }
+});
 
 export { monaco };

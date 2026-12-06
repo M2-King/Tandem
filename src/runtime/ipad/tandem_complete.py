@@ -1,17 +1,22 @@
-"""Tandem for iPad: code completion with Jedi inside Pyodide.
+"""Tandem for iPad: Python in the editor (completion, parameter hints, hover,
+go to definition, occurrences, problems) with Jedi inside Pyodide.
 
-Jedi runs in this Python (there are no other processes on iPad); it reads
-the code and the packages Pyodide has loaded. Same answers as the desktop
-runtime's completion.py.
+The work is the desktop runtime's (runtime/tandem_runtime/pylang.py, written
+here as tandem_pylang.py, with pyflakes beside it), so both answer the same.
+Jedi reads the code and the packages Pyodide has loaded; when a library's
+source doesn't show its signature or notes, they come from the library as
+loaded in this Python (never a module of the project).
 """
 
 import json
-import time
 
 import jedi
 
+import tandem_pylang as pylang
+
 ENV = jedi.InterpreterEnvironment()
 PROJECT = jedi.Project("/project", added_sys_path=["/project"])
+INTROSPECT = pylang.introspector_here("/project")
 
 
 def _script(path, text):
@@ -21,42 +26,11 @@ def _script(path, text):
     return jedi.Script(code=text, path="/project/" + rel, environment=ENV, project=PROJECT)
 
 
-def _signature(c):
+def answer(kind, request_json):
+    request = json.loads(request_json)
     try:
-        sigs = c.get_signatures()
-    except Exception:
-        return None
-    if not sigs:
-        return None
-    text = sigs[0].to_string()
-    return text if len(text) <= 300 else text[:297] + "…"
-
-
-def complete(path, text, line, column):
-    try:
-        found = _script(path, text).complete(line, column)
-    except Exception as exc:
-        return json.dumps({"items": [], "error": str(exc)})
-    items, started = [], time.monotonic()
-    for c in found[:200]:
-        item = {"name": c.name, "type": c.type, "description": c.description}
-        if c.type in ("function", "class") and time.monotonic() - started < 0.35:
-            sig = _signature(c)
-            if sig:
-                item["signature"] = sig
-        items.append(item)
-    return json.dumps({"items": items})
-
-
-def detail(path, text, line, column, name):
-    try:
-        match = next((c for c in _script(path, text).complete(line, column) if c.name == name), None)
-    except Exception:
-        match = None
-    if match is None:
-        return json.dumps({"signature": None, "doc": None})
-    try:
-        doc = match.docstring(raw=True)
-    except Exception:
-        doc = ""
-    return json.dumps({"signature": _signature(match), "doc": (doc or "")[:6000], "type": match.type})
+        script = _script(request.get("path") or "", request.get("text") or "")
+        result = pylang.answer(kind, script, request, root="/project", introspect=INTROSPECT)
+    except Exception as exc:  # one odd request shouldn't break the editor
+        result = {"error": f"{type(exc).__name__}: {exc}"}
+    return json.dumps(result)
