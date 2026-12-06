@@ -78,6 +78,9 @@ back, and project code never sees it. *Test connection* lists the provider's mod
 The assistant then uses that model on your own files: ask for a change or press **Ask AI to fix** on an
 error, and it sees the file, the traceback and the output, and proposes a new version of the file. The
 change opens as a diff; nothing is written until you accept it, and nothing runs until you press Run.
+In a notebook it changes cells instead: new code for the cells it names, and new cells where it adds
+them. The diff shows only those cells. **Accept** puts the code into them, leaving the other cells and
+all outputs as they are, and **Undo** puts the cells back.
 
 ### From source in a browser (macOS, Linux, Windows)
 

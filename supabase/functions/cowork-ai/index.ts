@@ -63,7 +63,17 @@ const PROPOSALS = `When the developer asks for a change, or asks you to fix an e
 ...the complete new file content, every line...
 </tandem-file>
 
-Before the block, write one or two sentences saying what you changed and why. After the block, list the changes as short lines starting with "- ". Keep the developer's style and change only what is needed. Do not use a file block when you are only explaining or answering. Never claim you ran the code.`;
+Before the block, write one or two sentences saying what you changed and why. After the block, list the changes as short lines starting with "- ". Keep the developer's style and change only what is needed. Do not use a file block when you are only explaining or answering.
+
+For a notebook (.ipynb), never write the file. Change its cells instead, one block per cell, numbered as shown ([cell 3, code]):
+
+<tandem-cell path="notebook.ipynb" cell="3">
+...the complete new code of that cell...
+</tandem-cell>
+
+A new code cell: cell="new" after="3" (after cell 3; after="0" puts it first). Use as many cell blocks as the change needs, all in one notebook. As with a file block: no \`\`\` fences inside, one or two sentences before the blocks, the changes as "- " lines after them. Tandem shows them as a change the developer reviews and applies to those cells.
+
+Never claim you ran the code.`;
 
 // The app chooses one by name. A new ability: add a mode here (and use it in the app).
 const MODES = {
@@ -189,9 +199,61 @@ function userTurn(provider, text, list) {
 // The user turn: the project's files and file list (from the project), the
 // files the member attached, the last run, what the question points at, and
 // the question.
+// A notebook as numbered cells with short outputs (as the desktop runtime
+// shows it, ai_chat.py), or null when the text isn't a notebook.
+const MAX_NOTEBOOK_OUTPUT_CHARS = 1500; // per cell
+const cellSource = (v: unknown) => (Array.isArray(v) ? v.join('') : String(v ?? ''));
+function notebookText(text: string, maxChars: number): string | null {
+  let cells: any[];
+  try {
+    cells = JSON.parse(text)?.cells;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(cells)) return null;
+  const out: string[] = [];
+  let total = 0;
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    if (!cell || typeof cell !== 'object') continue;
+    const kind = cell.cell_type || 'code';
+    const count = cell.execution_count;
+    const head = `[cell ${i + 1}, ${kind}${kind === 'code' && count ? `, ran as [${count}]` : ''}]`;
+    const shown: string[] = [];
+    for (const o of kind === 'code' && Array.isArray(cell.outputs) ? cell.outputs : []) {
+      if (!o || typeof o !== 'object') continue;
+      if (o.output_type === 'error') {
+        const trace = (Array.isArray(o.traceback) ? o.traceback : []).slice(-4).map((t: unknown) => String(t).replace(/\x1b\[[0-9;]*m/g, ''));
+        shown.push(`ERROR ${o.ename}: ${o.evalue}\n${trace.join('\n')}`);
+      } else if (o.output_type === 'stream') shown.push(cellSource(o.text));
+      else {
+        const data = o.data || {};
+        if ('text/plain' in data) shown.push(cellSource(data['text/plain']));
+        else if (Object.keys(data).some((k) => k.startsWith('image/'))) shown.push('(an image)');
+      }
+    }
+    let output = shown.filter((x) => x.trim()).map((x) => x.trimEnd()).join('\n');
+    const max = MAX_NOTEBOOK_OUTPUT_CHARS;
+    if (output.length > max) output = `${output.slice(0, Math.floor(max / 3))}\n… (output shortened) …\n${output.slice(-Math.floor((max * 2) / 3))}`;
+    const piece = `${head}\n${cellSource(cell.source)}${output ? `\n--- output ---\n${output}` : ''}`;
+    total += piece.length;
+    if (total > maxChars) {
+      out.push('… (the rest of the notebook is not shown)');
+      break;
+    }
+    out.push(piece);
+  }
+  return out.join('\n\n');
+}
+
 function contextMessage(body, files, fileList, attached = []) {
   const parts = [`Project files:\n${fileList.slice(0, 300).map((p) => `- ${p}`).join('\n')}`];
   for (const [path, text] of Object.entries(files).slice(0, 6)) {
+    const notebook = /\.ipynb$/i.test(path) ? notebookText(text, MAX_FILE_CHARS) : null;
+    if (notebook != null) {
+      parts.push(`Notebook ${path}, cell by cell (with their latest outputs):\n${notebook}`);
+      continue;
+    }
     const clipped = text.length <= MAX_FILE_CHARS ? text : `${text.slice(0, MAX_FILE_CHARS)}\n# … (file truncated)`;
     const numbered = clipped
       .split('\n')

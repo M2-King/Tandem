@@ -3,7 +3,7 @@
 // or to the project's shared AI (the cowork-ai function).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachmentList, attachmentText, createIpadAI, OLD_SHARED_AI, userTurn } from './ai.js';
+import { attachmentList, attachmentText, createIpadAI, notebookText, OLD_SHARED_AI, SYSTEM, userTurn } from './ai.js';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const PDF = 'JVBERi0xLjQKJcOkw7zDtsOfCg==';
@@ -72,4 +72,22 @@ test('the shared AI gets the attached files; an older function on the server is 
   assert.equal((await ai.assist(request)).text, `Hello.\n\n${OLD_SHARED_AI}`);
   assert.equal((await ai.assist({ ...request, attachments: [] })).text, 'Hello.');
   assert.equal(sent[2].body.attachments, undefined);
+});
+
+test('a notebook is shown cell by cell, and the model is told to change cells, not the file', () => {
+  const nb = JSON.stringify({
+    cells: [
+      { cell_type: 'code', execution_count: 2, source: ['x = 1\n', 'print(x)'], outputs: [{ output_type: 'stream', text: ['1\n'] }] },
+      { cell_type: 'markdown', source: '## Notes' },
+      { cell_type: 'code', execution_count: 3, source: 'x / 0', outputs: [{ output_type: 'error', ename: 'ZeroDivisionError', evalue: 'division by zero', traceback: ['\x1b[31mZeroDivisionError\x1b[0m'] }] },
+    ],
+  });
+  assert.equal(
+    notebookText(nb, 120_000),
+    '[cell 1, code, ran as [2]]\nx = 1\nprint(x)\n--- output ---\n1\n\n[cell 2, markdown]\n## Notes\n\n' +
+      '[cell 3, code, ran as [3]]\nx / 0\n--- output ---\nERROR ZeroDivisionError: division by zero\nZeroDivisionError'
+  );
+  assert.equal(notebookText('not json', 1000), null);
+  assert.match(SYSTEM, /<tandem-cell path="notebook.ipynb" cell="3">/);
+  assert.match(SYSTEM, /cell="new" after="3"/);
 });

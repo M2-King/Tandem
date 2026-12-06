@@ -38,6 +38,7 @@ import { registerPythonLanguage } from './lib/pythonLanguage.js';
 import { isSqlFile } from './lib/fileTypes.js';
 import { isNotebook } from './lib/notebook.js';
 import { closeNotebookSession, notebookSession } from './state/notebookSession.js';
+import { currentText as notebookChangeNow } from './lib/notebookChange.js';
 import AISettingsDialog from './components/AISettingsDialog.jsx';
 import AIChoiceDialog from './cowork/AIChoiceDialog.jsx';
 import ProjectsDialog from './components/ProjectsDialog.jsx';
@@ -354,6 +355,7 @@ export default function App() {
               return { file_list: Object.keys(filesRef.current), ...(shared_ai ? { shared_ai } : {}) };
             },
             onShared: (used) => sharedAIRef.current.noteUse(used),
+            getNotebookCells: (path) => notebookCellsRef.current?.(path) ?? null,
           })
         : undefined,
     []
@@ -545,15 +547,46 @@ export default function App() {
   };
   const canAttach = IS_LOCAL && !REMOTE;
 
+  // A notebook's session (its cells as they are now), opened if it isn't yet.
+  const openNotebook = (path) => {
+    if (typeof filesRef.current[path] !== 'string') return null;
+    const session = notebookSession(notebookKey(path), {
+      text: filesRef.current[path],
+      backend: inCowork ? coworkBackend : backend,
+      save: (text) => ws.setFile(path, text),
+    });
+    return session.error || !session.nb ? null : session;
+  };
+  const notebookCellsRef = useRef(null);
+  notebookCellsRef.current = (path) => openNotebook(path)?.nb.cells || null;
+  // What a proposal's file holds now: for a notebook, the cells it changes
+  // (as notebookChange.js writes them), so running cells doesn't make it stale.
+  const proposalNow = (p) =>
+    p.notebook ? notebookChangeNow(p.changes, openNotebook(p.path)?.nb.cells || [], p.inserted || []) : filesRef.current[p.path];
+
+  const acceptNotebook = (id, p) => {
+    const session = openNotebook(p.path);
+    if (!session) return notify(`${p.path} can't be read as a notebook, so the change wasn't applied.`);
+    const inserted = session.applyCode({
+      edits: p.changes.filter((c) => c.type === 'edit').map((c) => ({ id: c.id, code: c.code })),
+      add: p.changes.filter((c) => c.type === 'new').map((c) => ({ afterId: c.afterId, code: c.code })),
+    });
+    assistant.updateProposal(id, { status: 'accepted', appliedAt: Date.now(), inserted });
+    setReviewingId(null);
+    ws.openFile(p.path);
+    notify(`Applied change to ${p.path}`, { label: 'Undo', onClick: () => undo(id, { fromToast: true }) });
+  };
+
   const accept = (id, { force = false } = {}) => {
     const p = proposalsRef.current[id];
     if (!p || p.status !== 'pending') return;
-    if (filesRef.current[p.path] !== p.baseContent) {
+    if (proposalNow(p) !== p.baseContent) {
       notify(`${p.path} changed after this proposal was created. Regenerate it instead.`);
       return;
     }
     // Never change the code an active run or debug session represents.
     if (!force && sessionRef.current?.path === p.path) return;
+    if (p.notebook) return acceptNotebook(id, p);
     ws.setFile(p.path, p.newContent);
     assistant.updateProposal(id, { status: 'accepted', appliedAt: Date.now() });
     setReviewingId(null);
@@ -569,11 +602,22 @@ export default function App() {
       notify(`Stop the current session before undoing changes to ${p.path}.`);
       return;
     }
-    if (fromToast && filesRef.current[p.path] !== p.newContent) {
+    if (fromToast && proposalNow(p) !== p.newContent) {
       // Edited since: ask for confirmation in the assistant instead.
       showAssistant();
       notify(`${p.path} was edited after the change. Use Undo in the assistant to confirm.`);
       return;
+    }
+    if (p.notebook) {
+      const session = openNotebook(p.path);
+      if (!session) return notify(`${p.path} can't be read as a notebook, so the change wasn't undone.`);
+      session.applyCode({
+        edits: p.changes.filter((c) => c.type === 'edit').map((c) => ({ id: c.id, code: c.old })),
+        remove: p.inserted || [],
+      });
+      assistant.updateProposal(id, { status: 'undone' });
+      ws.openFile(p.path);
+      return notify(`Undid change to ${p.path}`);
     }
     ws.setFile(p.path, p.baseContent);
     assistant.updateProposal(id, { status: 'undone' });
@@ -621,7 +665,7 @@ export default function App() {
   const proposalView = (id) => {
     const p = assistant.proposals[id];
     if (!p) return null;
-    const current = ws.files[p.path];
+    const current = p.notebook ? proposalNow(p) : ws.files[p.path];
     const latestAccepted = Object.values(assistant.proposals)
       .filter((q) => q.path === p.path && q.status === 'accepted')
       .sort((a, b) => b.appliedAt - a.appliedAt)[0];

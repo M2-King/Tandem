@@ -84,7 +84,7 @@ export default function DiffReview({ proposal, inline, fontSize, onChanges }) {
       onMount={handleMount}
       original={proposal.baseContent}
       modified={proposal.newContent}
-      language={proposal.path.endsWith('.py') ? 'python' : 'plaintext'}
+      language={proposal.path.endsWith('.py') || proposal.notebook ? 'python' : 'plaintext'}
       originalModelPath={originalPath}
       modifiedModelPath={modifiedPath}
       keepCurrentOriginalModel

@@ -245,6 +245,25 @@ def test_the_assistant_knows_tandem_the_environment_and_the_notebook(client, pro
     assert "Environment: Python" in user and "torch_never_installed_x (package torch_never_installed_x) in student.ipynb cell 2" in user
     # The notebook as cells with their outputs, not as JSON.
     assert "[cell 2, code, ran as [4]]" in user and "ERROR ModuleNotFoundError" in user and '"cell_type"' not in user
+    # How to change a notebook: its cells, never the file.
+    assert '<tandem-cell path="notebook.ipynb" cell="3">' in system and 'cell="new" after="3"' in system
+
+
+def test_changes_to_notebook_cells_come_back_for_the_app_to_apply(client, project, fake):
+    # The app turns the cell blocks into a change it applies cell by cell
+    # (src/lib/notebookChange.js); here they come back as they were written,
+    # with a run after them still taken out as an action.
+    use_openai(client, fake)
+    text = json.dumps(NOTEBOOK)
+    (project / "student.ipynb").write_text(text)
+    Fake.reply = ('Cell 2 needs numpy.\n\n<tandem-cell path="student.ipynb" cell="2">\nimport numpy as np\n</tandem-cell>\n\n'
+                  '- Use numpy\n<tandem-run path="student.ipynb" cells="2"/>')
+    r = client.post("/api/ai/assist", json={"prompt": "fix cell 2", "files": {"student.ipynb": text},
+                                            "active_path": "student.ipynb"}).json()
+    assert r["kind"] == "answer"
+    assert '<tandem-cell path="student.ipynb" cell="2">\nimport numpy as np\n</tandem-cell>' in r["text"]
+    assert "<tandem-run" not in r["text"]
+    assert r["actions"] == [{"type": "run", "path": "student.ipynb", "cells": [2]}]
 
 
 def test_install_and_run_actions_come_back_checked(client, project, fake):

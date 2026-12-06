@@ -109,7 +109,8 @@ export function useAssistant({ getFiles, getActivePath, onSave, request = sendAs
         const actions = (result.actions || []).map((a) => ({ ...a, id: uid('act'), status: 'pending' }));
         if (result.kind === 'proposal') {
           const proposalId = uid('change');
-          const baseContent = files[result.path];
+          // A notebook's change: its cells before and after, as text (notebookChange.js).
+          const baseContent = result.notebook ? result.baseContent : files[result.path];
           const stats = diffStats(baseContent, result.newContent);
           setChat((c) => ({
             proposals: {
@@ -119,6 +120,7 @@ export function useAssistant({ getFiles, getActivePath, onSave, request = sendAs
                 path: result.path,
                 baseContent,
                 newContent: result.newContent,
+                ...(result.notebook ? { notebook: true, changes: result.changes } : {}),
                 summary: result.summary,
                 reason: result.text,
                 added: stats.added,

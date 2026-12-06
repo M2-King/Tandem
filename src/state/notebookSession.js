@@ -1,4 +1,5 @@
 import { appendOutput, newCell, parse, serialize } from '../lib/notebook.js';
+import { textDiff } from '../cowork/live/liveText.js';
 
 // One open notebook: its cells, its kernel and what is running. It lives
 // outside the notebook view, so a running cell keeps streaming into the
@@ -235,6 +236,51 @@ export class NotebookSession {
     if (!cell || cell.source === source) return;
     this.updateCell(id, (c) => ({ ...c, source }));
     this.emit({ changed: 'source' });
+  }
+
+  // Code from the assistant, accepted (or undone): new code for cells (by id),
+  // new code cells (after a cell, or at the top with afterId null; several
+  // after one cell keep their order) and cells to remove. While live, a cell's
+  // text changes in the live document, so its editor and teammates follow.
+  // Returns the ids of the cells added.
+  applyCode({ edits = [], add = [], remove = [] }) {
+    if (!this.nb) return [];
+    const live = this.live?.entry;
+    for (const { id, code } of edits) {
+      const text = live?.cellText?.(id);
+      if (text) {
+        const d = textDiff(text.toString(), code);
+        if (d)
+          live.doc.transact(() => {
+            if (d.remove) text.delete(d.index, d.remove);
+            if (d.insert) text.insert(d.index, d.insert);
+          }, 'assistant');
+      }
+      this.updateCell(id, (c) => ({ ...c, source: code }));
+    }
+    const added = [];
+    const lastAfter = new Map(); // anchor → the last cell added after it
+    for (const { afterId, code } of add) {
+      const cells = [...this.nb.cells];
+      const anchor = lastAfter.get(afterId ?? '') ?? afterId;
+      const at = anchor ? cells.findIndex((c) => c.id === anchor) : -1;
+      const cell = newCell('code', code);
+      cells.splice(anchor ? (at < 0 ? cells.length : at + 1) : 0, 0, cell);
+      this.nb = { ...this.nb, cells };
+      lastAfter.set(afterId ?? '', cell.id);
+      added.push(cell.id);
+    }
+    const gone = new Set(remove.filter((id) => !this.running[id]));
+    if (gone.size) {
+      const cells = this.nb.cells.filter((c) => !gone.has(c.id));
+      this.nb = { ...this.nb, cells: cells.length ? cells : [newCell('code')] };
+    }
+    const shown = added[0] || edits.find((e) => this.nb.cells.some((c) => c.id === e.id))?.id;
+    if (shown) this.selected = shown;
+    else if (!this.nb.cells.some((c) => c.id === this.selected)) this.selected = this.nb.cells[0]?.id || null;
+    this.reveal += 1;
+    this.emit({ changed: true });
+    return added;
   }
 
   insert(type, { after = this.selected, before = null } = {}) {

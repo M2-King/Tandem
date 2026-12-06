@@ -59,6 +59,8 @@ jobs:
         run: npm run -s test:sql
       - name: Package names on iPad (as code imports them, notebooks, namespaces)
         run: npm run -s test:packages
+      - name: Assistant changes to notebook cells
+        run: npm run -s test:assistant
 
       - name: Browsers
         run: |
