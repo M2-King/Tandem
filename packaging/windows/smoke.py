@@ -167,15 +167,25 @@ def main():
             ws.send(json.dumps({"type": "term.kill", "id": "t"}))
         # Code completion (Jedi in the bundled runtime, asking the project's Python).
         text = "text = ' Python '\nclean = text.strip()\nclean."
-        done = json.loads(get(url + "api/complete", token, "POST", {"path": "c.py", "text": text, "line": 3, "column": 6}))
+        done = json.loads(get(url + "api/python/complete", token, "POST", {"path": "c.py", "text": text, "line": 3, "column": 6}))
         names = {i["name"] for i in done["items"]}
         check({"upper", "split", "strip"} <= names, f"completion after a dot ({len(names)} suggestions)")
-        notes = json.loads(get(url + "api/complete/detail", token, "POST",
+        notes = json.loads(get(url + "api/python/detail", token, "POST",
                                {"path": "c.py", "text": text, "line": 3, "column": 6, "name": "split"}))
         check(bool(notes.get("doc")) and "split(" in (notes.get("signature") or ""), "completion notes (signature and documentation)")
-        np_done = json.loads(get(url + "api/complete", token, "POST",
+        np_done = json.loads(get(url + "api/python/complete", token, "POST",
                                  {"path": "c.py", "text": "import numpy as np\nnp.ar", "line": 2, "column": 5}))
         check("arange" in {i["name"] for i in np_done["items"]}, "completion knows the project's installed packages (numpy)")
+        hints = json.loads(get(url + "api/python/signatures", token, "POST",
+                               {"path": "c.py", "text": 'import pandas as pd\npd.read_csv("a.csv", sep=";", hea', "line": 2, "column": 33}))
+        sig = (hints.get("signatures") or [{}])[hints.get("active") or 0]
+        check("sep" in sig.get("label", "") and "header" in sig.get("label", ""),
+              f"parameter hints name pandas' arguments ({sig.get('label', '')[:60]}...)")
+        problems = json.loads(get(url + "api/python/problems", token, "POST",
+                                  {"path": "c.py", "text": "import os\nprint(nowhere)\n", "line": 1, "column": 0}))
+        found = {p["message"] for p in problems.get("items", [])}
+        check({'"os" is imported but not used', '"nowhere" is not defined'} <= found,
+              f"problems found in the code ({sorted(found)})")
 
         key = "sk-smoke-0123456789abcdef"
         saved = get(url + "api/ai/settings", token, "PUT",
