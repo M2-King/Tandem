@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { flushSync } from 'react-dom';
 
 // A 1px separator with a ~6px draggable hit area. While dragging, the
 // `is-resizing` class on <body> turns off panel transitions so the panel
@@ -20,18 +21,16 @@ export default function Resizer({ orientation = 'vertical', value, onResize, lab
   };
   const end = () => {
     start.current = null;
-    // Transitions back on once the last size is drawn (two frames on), or the
-    // panel would slide over that last step instead of stopping there.
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        if (!start.current) document.body.classList.remove('is-resizing', 'resizing-col', 'resizing-row');
-      })
-    );
+    document.body.classList.remove('is-resizing', 'resizing-col', 'resizing-row');
   };
   // Where the pointer was let go counts too: WebKit (Safari, the iPad) can
-  // gather the last moves of a quick drag into one that never arrives.
+  // gather the last moves of a quick drag into one that never arrives. That
+  // last size is put in place and laid out while transitions are still off
+  // (flushSync, then a layout read), or the panel would slide over that last
+  // step instead of stopping there.
   const onPointerUp = (e) => {
-    onPointerMove(e);
+    flushSync(() => onPointerMove(e));
+    void document.body.offsetWidth;
     end();
   };
   const onKeyDown = (e) => {
