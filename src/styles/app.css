@@ -13,6 +13,12 @@ body,
 html {
   background-color: var(--bg-app);
 }
+/* A sideways swipe on a touchpad never goes back a page (browsers' swipe
+   navigation), and the page doesn't bounce at its edges. */
+html,
+body {
+  overscroll-behavior: none;
+}
 body {
   position: relative;
   background: transparent;

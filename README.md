@@ -129,6 +129,8 @@ As in VS Code with Pylance:
 - Problems are underlined as you type: syntax errors, names that aren't defined, and imports that can't be found. Unused imports are faded.
 - Notebook cells know the cells above them.
 
+With a touchpad (or an iPad's Magic Keyboard trackpad): two-finger scrolling works everywhere, sideways too, and over a notebook's cells it scrolls the notebook. A two-finger click opens the editor's menu (Go to Definition, Rename Symbol, …). A pinch makes the text bigger or smaller, as ⌘+ and ⌘− do; the page itself never zooms. Ctrl + a mouse wheel does the same, and in a browser a sideways swipe never goes back a page.
+
 Your code is read with Jedi and pyflakes, and the project's own Python is asked about its installed packages. Nothing in the project runs. On iPad the same engine runs inside Tandem's Python.
 
 ### Safety

@@ -74,6 +74,7 @@ import SharedProjectsPage from './cowork/SharedProjectsPage.jsx';
 import SignInPage from './cowork/SignInPage.jsx';
 import ShareDialog from './cowork/ShareDialog.jsx';
 import NewSharedProjectDialog from './cowork/NewSharedProjectDialog.jsx';
+import { installPinchZoom } from './lib/pinchZoom.js';
 
 const DATA_FILE = 'data/housing.csv';
 
@@ -1086,6 +1087,11 @@ export default function App() {
     window.addEventListener('tandem:command', onCommand);
     return () => window.removeEventListener('tandem:command', onCommand);
   }, []);
+  // A pinch on a touchpad (or Ctrl + the mouse wheel) changes the text size,
+  // as ⌘+ and ⌘− do. In the iPad app, the app itself turns pinches (on the
+  // screen and on a Magic Keyboard's trackpad) into text sizes, so the page
+  // only keeps Ctrl + scrolling from scrolling the code.
+  useEffect(() => installPinchZoom(IPAD_SHELL ? null : changeFontSize, { gestures: !IPAD_SHELL }), [changeFontSize]);
   // The same keys from the page, for the desktop app and a keyboard on the
   // iPad: Ctrl/⌘+P opens a file by name, Ctrl+Tab and Ctrl+Shift+Tab go to
   // the next and previous tab, and Ctrl/⌘+1–9 to a tab by its place.

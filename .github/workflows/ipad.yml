@@ -61,6 +61,8 @@ jobs:
         run: npm run -s test:packages
       - name: Assistant changes to notebook cells
         run: npm run -s test:assistant
+      - name: Pinch to change the text size
+        run: npm run -s test:touchpad
 
       - name: Browsers
         run: |
@@ -72,6 +74,13 @@ jobs:
           sleep 2
           node ipad/tests/web.cjs http://127.0.0.1:8780/ chromium --full
           node ipad/tests/web.cjs http://127.0.0.1:8780/ webkit --full
+      # A touchpad, and an iPad's trackpad (WebKit, the page seeing an iPad):
+      # scrolling, pinching, two-finger clicks, ⌘-click, dragging.
+      - name: Touchpad and trackpad
+        run: |
+          python -m pip install --quiet ./runtime
+          node e2e/touchpad.cjs "$(command -v python)" "$RUNNER_TEMP" webkit --ipad
+          node e2e/touchpad.cjs "$(command -v python)" "$RUNNER_TEMP" chromium
 
   app:
     name: Build and test the iPad app

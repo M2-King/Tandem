@@ -31,6 +31,16 @@ struct WebView: UIViewRepresentable {
                 window.webkit.messageHandlers.tandemFocus.postMessage(1);
             }, true);
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // The page never zooms: a pinch changes the text size instead (TandemWebView.pinched).
+        // Zoomed, it couldn't be moved around (its place is pinned, below).
+        config.userContentController.addUserScript(WKUserScript(source: """
+            (() => {
+              let m = document.querySelector('meta[name="viewport"]');
+              if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
+              m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+            })();
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        config.ignoresViewportScaleLimits = false
         context.coordinator.lastReload = reloadToken
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
@@ -135,6 +145,30 @@ final class TandemWebView: WKWebView {
     private var keyboardObserver: NSObjectProtocol?
     private var keyboardShownObserver: NSObjectProtocol?
 
+    // A pinch, on the screen or on a Magic Keyboard's trackpad, makes the text
+    // bigger or smaller (as ⌘+ and ⌘− do): one size for every 15% or so. The
+    // page still gets its touches; the web view's own pinch can't zoom.
+    private var pinch: UIPinchGestureRecognizer?
+    private var pinchDelegate: AlongsideGestures? // (a recognizer's delegate isn't kept by it)
+    private var pinchScale: CGFloat = 1
+
+    @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            pinchScale = 1
+        case .changed:
+            if gesture.scale / pinchScale >= 1.15 {
+                pinchScale = gesture.scale
+                command("font-bigger")
+            } else if gesture.scale / pinchScale <= 1 / 1.15 {
+                pinchScale = gesture.scale
+                command("font-smaller")
+            }
+        default:
+            break
+        }
+    }
+
     // iPadOS's Shortcuts bar (undo, redo, paste; with a hardware keyboard, the
     // floating keyboard button by the text cursor and the input-mode pill in
     // the corner) covers the code being edited. Tandem has its own undo and
@@ -162,6 +196,16 @@ final class TandemWebView: WKWebView {
         timer = nil
         guard window != nil else { return }
         hideShortcutsBar()
+        if pinch == nil {
+            let recognizer = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesEnded = false
+            let alongside = AlongsideGestures()
+            recognizer.delegate = alongside
+            pinchDelegate = alongside
+            addGestureRecognizer(recognizer)
+            pinch = recognizer
+        }
         if keyboardObserver == nil {
             // WebKit may set the bar up again when a field gets focus.
             keyboardObserver = NotificationCenter.default.addObserver(
@@ -199,4 +243,12 @@ final class TandemWebView: WKWebView {
         lastGeometry = g
         evaluateJavaScript("window.__tandemScreen=\(g);window.dispatchEvent(new Event('tandem-screen'))", completionHandler: nil)
     }
+}
+
+// Lets a gesture recognizer work alongside the web view's own (the page keeps
+// its touches and scrolling while a pinch is followed).
+@MainActor
+final class AlongsideGestures: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
