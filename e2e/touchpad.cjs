@@ -196,6 +196,9 @@ const cell = (src, id, outputs = []) => ({ cell_type: 'code', id, metadata: {}, 
   const hover = page.locator('.monaco-hover:not(.hidden)').last();
   check(await hover.waitFor({ timeout: 30000 }).then(() => true, () => false) && /Say hello/.test(await hover.innerText()), 'pointing at a name shows its notes');
   await page.mouse.move(5, 5);
+  // (The notes close a moment after the pointer leaves; until then they cover the lines below.)
+  await page.keyboard.press('Escape');
+  await page.locator('.monaco-hover:not(.hidden)').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
 
   // Click and drag selects.
   const totalAt = await word('total');
