@@ -20,7 +20,13 @@ export default function Resizer({ orientation = 'vertical', value, onResize, lab
   };
   const end = () => {
     start.current = null;
-    document.body.classList.remove('is-resizing', 'resizing-col', 'resizing-row');
+    // Transitions back on once the last size is drawn (two frames on), or the
+    // panel would slide over that last step instead of stopping there.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (!start.current) document.body.classList.remove('is-resizing', 'resizing-col', 'resizing-row');
+      })
+    );
   };
   // Where the pointer was let go counts too: WebKit (Safari, the iPad) can
   // gather the last moves of a quick drag into one that never arrives.

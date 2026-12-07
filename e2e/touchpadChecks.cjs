@@ -276,6 +276,8 @@ async function touchpadChecks(page, { check, mac, pinch = 'page', definitions = 
   await page.mouse.down();
   await page.mouse.move(rb2.x + rb2.width / 2 - (w1 - w0), rb2.y + rb2.height / 2, { steps: 4 });
   await page.mouse.up();
+  await page.waitForTimeout(200);
+  check(!(await page.evaluate(() => document.body.classList.contains('is-resizing'))), "the panels' transitions are back on after a drag");
 
   // A notebook: two-finger scrolling over its cells moves the notebook; the wide table
   // scrolls sideways; a click in a cell puts the cursor there.
