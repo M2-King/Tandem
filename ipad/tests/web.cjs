@@ -11,6 +11,7 @@ const playwright = require('playwright');
 const http = require('node:http');
 const path = require('node:path');
 const { ORACLE_LAB, checkOracle } = require(path.join(__dirname, '..', '..', 'packaging', 'oracle-flow.cjs'));
+const trackpad = require(path.join(__dirname, '..', '..', 'e2e', 'touchpadChecks.cjs'));
 
 const [base, engine = 'chromium'] = process.argv.slice(2);
 let currentPage = null; // for the failure report
@@ -106,6 +107,7 @@ function fakeAnthropic() {
     nbformat_minor: 5,
   }));
   await put('complete.py', "clean = ' Python '.strip()\n");
+  for (const [file, text] of Object.entries(trackpad.FILES)) await put(file, text);
   await put('typo.py', 'import json.decodr\n');
   await put('lab.sql', ORACLE_LAB);
   await put('q.sql', "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);\nINSERT INTO notes (body) VALUES ('hi'), ('there');\nSELECT count(*) AS n FROM notes;\n");
@@ -545,6 +547,26 @@ function fakeAnthropic() {
   check(fake.seen.some((s) => s.path.startsWith('/v1/messages') && s.auth.includes(KEY)), 'the app sent the key to the provider');
   check(!bodies.some((b) => b.includes(KEY)), 'the key never reached the page');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
+
+  // The Magic Keyboard's trackpad, on this page as the iPad shows it (a
+  // "Macintosh" with a touch screen, so the editor takes its iPad path): two-
+  // finger scrolling, clicks (double, triple, Shift, ⌥, two-finger, ⌘), dragging,
+  // and a pinch, which the app turns into ⌘+ / ⌘− (e2e/touchpadChecks.cjs).
+  {
+    const context = await browser.newContext({ viewport: { width: 1180, height: 820 }, ...trackpad.IPAD_CONTEXT });
+    await trackpad.asIpad(context);
+    const pad = await context.newPage();
+    currentPage = pad;
+    const padErrors = [];
+    // (Monaco's clipboard help for Safari cancels its last write on each click: in
+    // Chromium dressed as an iPad, an unhandled "Canceled".)
+    pad.on('pageerror', (e) => e.message !== 'Canceled' && padErrors.push(e.message));
+    await pad.goto(base + '#/device');
+    await pad.locator('.runtime-status.tone-up').waitFor({ timeout: 120000 });
+    await trackpad.touchpadChecks(pad, { check: (ok, message) => check(ok, `trackpad: ${message}`), mac: true, pinch: 'app', definitions: FULL });
+    check(padErrors.length === 0, `trackpad: no page errors${padErrors.length ? `: ${padErrors.join(' | ')}` : ''}`);
+    await context.close();
+  }
   await browser.close();
   fake.server.close();
   await ords.close();

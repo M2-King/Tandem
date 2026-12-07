@@ -11,6 +11,7 @@ import JsonWorker from 'monaco-editor/language/json/json.worker?worker';
 import CssWorker from 'monaco-editor/language/css/css.worker?worker';
 import HtmlWorker from 'monaco-editor/language/html/html.worker?worker';
 import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
+import { countPointerClicks, editorTakesPointerDown } from './pointerClicks.js';
 
 self.MonacoEnvironment = {
   getWorker(_, label) {
@@ -21,6 +22,9 @@ self.MonacoEnvironment = {
     return new EditorWorker();
   },
 };
+
+// On iPad: double and triple clicks with a trackpad or mouse (pointerClicks.js).
+if (typeof window !== 'undefined' && editorTakesPointerDown()) countPointerClicks(window);
 
 monaco.editor.defineTheme('tandem-light', {
   base: 'vs',

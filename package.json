@@ -14,7 +14,7 @@
     "test:sql": "node --test src/sql/oracleCompat.test.mjs src/sql/oracle.test.mjs",
     "test:packages": "node --test src/runtime/ipad/packages.test.mjs src/runtime/ipad/ai.test.mjs",
     "test:assistant": "node --test src/lib/notebookChange.test.mjs",
-    "test:touchpad": "node --test src/lib/pinchZoom.test.mjs"
+    "test:touchpad": "node --test src/lib/pinchZoom.test.mjs src/lib/pointerClicks.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.134.0",
