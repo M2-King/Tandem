@@ -351,11 +351,35 @@ const opener = {
 
 // ------------------------------------------------------------------ occurrences and rename
 
+// Where a name is used, kept a few seconds: a click on a name asks (to
+// highlight it), and Rename asks again for the same place a moment later. On
+// iPad the engine is a Python worker that may be busy with other requests, so
+// the rename box then opens at once (Rename gives up quietly if the cursor
+// moves while it waits).
+const recentOccurrences = new Map(); // request -> { at, answer }
+function occurrences(w, position) {
+  const body = request(w, position);
+  const key = JSON.stringify(body);
+  const now = Date.now();
+  for (const [k, v] of recentOccurrences) if (now - v.at > 5000) recentOccurrences.delete(k);
+  let hit = recentOccurrences.get(key);
+  if (!hit) {
+    const answer = ask('occurrences', body).then((a) => {
+      if (!a) recentOccurrences.delete(key); // (no answer: ask again next time)
+      return a;
+    });
+    hit = { at: now, answer };
+    recentOccurrences.set(key, hit);
+    if (recentOccurrences.size > 4) recentOccurrences.delete(recentOccurrences.keys().next().value);
+  }
+  return hit.answer;
+}
+
 const highlightProvider = {
   async provideDocumentHighlights(model, position, token) {
     const w = where(model, true);
     if (!w) return null;
-    const result = await ask('occurrences', request(w, position));
+    const result = await occurrences(w, position);
     if (!result || token.isCancellationRequested) return null;
     const own = model.uri.toString();
     const Kind = monaco.languages.DocumentHighlightKind;
@@ -380,7 +404,7 @@ const renameProvider = {
       : new monaco.Range(position.lineNumber, position.column, position.lineNumber, position.column);
     if (!word || KEYWORDS.has(word.word)) return { range, text: word?.word || '', rejectReason: 'Put the cursor on a name to rename it.' };
     const w = where(model, true);
-    const result = w ? await ask('occurrences', request(w, position)) : null;
+    const result = w ? await occurrences(w, position) : null;
     if (!result) return { range, text: word.word, rejectReason: "Rename isn't available here." };
     if (!result.renamable) return { range, text: word.word, rejectReason: result.why || "This name can't be renamed here." };
     return { range, text: word.word };
@@ -390,7 +414,7 @@ const renameProvider = {
     const name = newName.trim();
     if (!IDENTIFIER.test(name) || KEYWORDS.has(name)) return { edits: [], rejectReason: `"${name}" isn't a valid Python name.` };
     const w = where(model, true);
-    const result = w ? await ask('occurrences', request(w, position)) : null;
+    const result = w ? await occurrences(w, position) : null;
     if (!result?.renamable) return { edits: [], rejectReason: result?.why || "This name can't be renamed here." };
     const edits = [];
     for (const item of result.items || []) {
