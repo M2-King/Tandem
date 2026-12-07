@@ -202,11 +202,11 @@ const cell = (src, id, outputs = []) => ({ cell_type: 'code', id, metadata: {}, 
 
   // Click and drag selects.
   const totalAt = await word('total');
-  await page.mouse.move(totalAt.x - 18, totalAt.y);
+  await page.mouse.move(totalAt.x, totalAt.y);
   await page.mouse.down();
-  await page.mouse.move(totalAt.x + 60, totalAt.y, { steps: 6 });
+  await page.mouse.move(totalAt.x + 80, totalAt.y, { steps: 6 });
   await page.mouse.up();
-  check(await editor.locator('.selected-text').count() > 0, 'click and drag selects text');
+  check(await editor.locator('.selected-text').first().waitFor({ timeout: 3000 }).then(() => true, () => false), 'click and drag selects text');
 
   // Two-finger click on a name: the editor's menu, with Go to Definition and Rename Symbol.
   await page.mouse.click(totalAt.x, totalAt.y);
