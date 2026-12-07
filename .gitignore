@@ -22,3 +22,6 @@ build/
 # Local settings (Cowork staging keys)
 .env.local
 .env.*.local
+
+# Screenshots from the iPad tests
+ipad-simulator*.png

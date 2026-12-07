@@ -219,7 +219,21 @@ async function touchpadChecks(page, { check, mac, pinch = 'page', definitions = 
   await shot('menu');
   if (menuOpen) {
     await menu.getByText('Rename Symbol').click();
-    check(await ok(page.locator('.rename-box input, .rename-input').first().waitFor({ timeout: 30000 })), 'Rename Symbol from that menu works');
+    // The rename box, or the editor's note on why not.
+    const box = page.locator('.rename-box input, .rename-input').first();
+    const note = page.locator('.monaco-editor-overlaymessage').first();
+    await Promise.race([box.waitFor({ timeout: 30000 }), note.waitFor({ timeout: 30000 })]).catch(() => {});
+    let why = '';
+    if (!(await box.isVisible())) {
+      why = (await note.isVisible()) ? `the editor said: ${await note.innerText()}` : `nothing came; menu still open: ${await menu.isVisible()}`;
+      await shot('rename');
+      // With the keyboard (F2), to tell the menu from the rename itself.
+      await page.keyboard.press('Escape');
+      await page.mouse.click(totalAt.x, totalAt.y);
+      await page.keyboard.press('F2');
+      why += `; with F2: ${await ok(box.waitFor({ timeout: 30000 })) ? 'the box opens' : 'no box either'}`;
+    }
+    check(!why, `Rename Symbol from that menu works${why ? ` (${why})` : ''}`);
     await page.keyboard.press('Escape');
   }
 

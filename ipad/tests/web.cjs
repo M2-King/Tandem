@@ -563,7 +563,9 @@ function fakeAnthropic() {
     pad.on('pageerror', (e) => e.message !== 'Canceled' && padErrors.push(e.message));
     await pad.goto(base + '#/device');
     await pad.locator('.runtime-status.tone-up').waitFor({ timeout: 120000 });
-    await trackpad.touchpadChecks(pad, { check: (ok, message) => check(ok, `trackpad: ${message}`), mac: true, pinch: 'app', definitions: FULL });
+    await trackpad.touchpadChecks(pad, { check: (ok, message) => check(ok, `trackpad: ${message}`), mac: true, pinch: 'app', definitions: FULL,
+      // (Kept with the simulator's screenshots when the iPad app's job runs this.)
+      shot: (name) => pad.screenshot({ path: `ipad-simulator-trackpad-${name}.png` }) });
     check(padErrors.length === 0, `trackpad: no page errors${padErrors.length ? `: ${padErrors.join(' | ')}` : ''}`);
     await context.close();
   }
