@@ -22,6 +22,12 @@ export default function Resizer({ orientation = 'vertical', value, onResize, lab
     start.current = null;
     document.body.classList.remove('is-resizing', 'resizing-col', 'resizing-row');
   };
+  // Where the pointer was let go counts too: WebKit (Safari, the iPad) can
+  // gather the last moves of a quick drag into one that never arrives.
+  const onPointerUp = (e) => {
+    onPointerMove(e);
+    end();
+  };
   const onKeyDown = (e) => {
     const keys = orientation === 'vertical' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
     if (!keys.includes(e.key)) return;
@@ -39,7 +45,7 @@ export default function Resizer({ orientation = 'vertical', value, onResize, lab
       tabIndex={0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={end}
+      onPointerUp={onPointerUp}
       onPointerCancel={end}
       onKeyDown={onKeyDown}
     />
