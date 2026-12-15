@@ -4,6 +4,7 @@ import { STORAGE_KEYS } from '../lib/storage.js';
 import { uid } from '../lib/id.js';
 import { diffStats } from '../lib/diff.js';
 import { sendAssistantRequest } from '../services/aiService.js';
+import { actionLabel } from '../lib/aiActions.js';
 
 const createChat = () => ({ messages: [], proposals: {} });
 
@@ -27,10 +28,7 @@ function restore(saved) {
 export const MAX_STEPS = 8;
 
 // What an answer asked Tandem to do, as the conversation remembers it.
-const actionNote = (a) =>
-  a.type === 'install'
-    ? `install ${a.packages.join(' ')}`
-    : `run ${a.path}${a.cells ? ` (cells ${a.cells.join(', ')})` : ''}`;
+const actionNote = (a) => actionLabel(a).replace(/^./, (c) => c.toLowerCase());
 const historyText = (m) =>
   m.actions?.length ? `${m.text || ''}\n\n(Asked Tandem to: ${m.actions.map(actionNote).join('; ')}.)`.trim() : m.text;
 // The files a message came with, by name (their content goes separately).

@@ -27,7 +27,7 @@ from .kernels import KernelError, KernelHub
 from .runs import RunError, RunManager
 from .security import TOKEN_HEADER, AccessPolicy
 from .shared import SharedError, SharedWorkspaces
-from .terminals import TerminalError, TerminalHub
+from .terminals import TerminalError, TerminalHub, one_command
 
 CONFIG_TAG_ID = "tandem-runtime"
 
@@ -69,6 +69,11 @@ class WriteBody(BaseModel):
     path: str
     text: str
     base_hash: str | None = None
+
+
+class RenameBody(BaseModel):
+    path: str
+    to: str
 
 
 class CreateBody(BaseModel):
@@ -124,6 +129,9 @@ class AssistBody(BaseModel):
     # ({url, apikey, token, project_id}: the cowork-ai Edge Function).
     file_list: list[str] | None = None
     shared_ai: dict | None = None
+    # What Tandem can do on this device (install, run, download, rename, delete,
+    # open, panel, terminal): the assistant is told only those. None: an older app.
+    capabilities: list[str] | None = None
 
 
 def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cli_python: str | None = None,
@@ -212,6 +220,21 @@ def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cl
     def read_file(path: str):
         try:
             return files.read(path)
+        except FileError as exc:
+            file_error(exc)
+
+    @app.post("/api/file/rename")
+    def rename_file(body: RenameBody):
+        try:
+            return files.rename(body.path, body.to)
+        except FileError as exc:
+            file_error(exc)
+
+    @app.delete("/api/file")
+    def delete_file(path: str):
+        # Kept in .tandem/trash, where it can be got back.
+        try:
+            return files.remove(path)
         except FileError as exc:
             file_error(exc)
 
@@ -471,6 +494,20 @@ def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cl
                 return {"ok": False, "message": envs.explain_install_failure(job.log)}
 
             return kind, command, done
+        if kind == "shell":
+            # A command the assistant asked for, run after the person clicked
+            # (the app never starts one on its own): in the project folder, with
+            # the project's environment active, no input.
+            text = str(message.get("command") or "").strip()
+            if not text:
+                raise envs.EnvError("There is no command to run.")
+            if len(text) > 2000:
+                raise envs.EnvError("The command is longer than 2000 characters.")
+
+            async def done(job, code):
+                return {"ok": code == 0, **({} if code == 0 else {"message": f"The command ended with exit code {code}."})}
+
+            return kind, one_command(text), done
         raise envs.EnvError("Unknown task.")
 
     @app.post("/api/jobs/preview")
@@ -487,10 +524,22 @@ def create_app(project_root: Path, policy: AccessPolicy, ui_dir: Path | None, cl
                 out["note"] = " ".join(notes)
         return out
 
+    def shell_root(message: dict) -> Path:
+        if message.get("scope") == "shared":
+            try:
+                return shared.get(str(message.get("project") or "")).root
+            except SharedError as exc:
+                raise envs.EnvError(str(exc)) from None
+        return files.root
+
     async def start_job(message: dict, send) -> None:
         job_id = str(message.get("id"))
         try:
             kind, command, done = job_plan(message)
+            if kind == "shell":
+                await jobs.start(job_id, kind, command, shell_root(message), send, done,
+                                 python=scope_python(message.get("scope"))[0])
+                return
             await jobs.start(job_id, kind, command, scope_settings_root(message.get("scope")), send, done)
         except (envs.EnvError, JobError) as exc:
             await send({"type": "job.rejected", "id": job_id, "message": str(exc)})

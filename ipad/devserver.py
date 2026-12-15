@@ -176,6 +176,11 @@ def make_handler(state: State):
                     return self.json(files.write(data["path"], data["text"], base_hash=data.get("base_hash")))
                 if method == "POST":
                     return self.json(files.write(data["path"], data.get("text", ""), create=True))
+            if path == "/api/file/rename" and method == "POST":
+                data = json.loads(self.body() or b"{}")
+                return self.json(files.rename(str(data.get("path", "")), str(data.get("to", ""))))
+            if path == "/api/file" and method == "DELETE":
+                return self.json(files.remove(query.get("path", "")))
             if path == "/api/upload" and method == "POST":
                 return self.json(files.add(query.get("path", ""), self.body()))
             if path == "/api/raw":

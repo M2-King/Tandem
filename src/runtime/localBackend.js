@@ -74,6 +74,9 @@ export function createLocalBackend(config, { socket = true } = {}) {
     readFile: (path) => client.api(`/api/file?path=${encodeURIComponent(path)}`),
     writeFile: (path, text, baseHash) => client.api('/api/file', { method: 'PUT', body: { path, text, base_hash: baseHash } }),
     createFile: (path, text = '') => client.api('/api/file', { method: 'POST', body: { path, text } }),
+    // Rename or move a file (never over another); delete one (kept in .tandem/trash).
+    renameFile: (path, to) => client.api('/api/file/rename', { method: 'POST', body: { path, to } }),
+    removeFile: (path) => client.api(`/api/file?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
     // Python in the editor (Jedi in the runtime, with the project's Python): kind is
     // complete, detail, signatures, hover, definition, occurrences or problems.
     python: (kind, request) => client.api(`/api/python/${kind}`, { method: 'POST', body: request }),

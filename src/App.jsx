@@ -358,6 +358,7 @@ export default function App() {
             },
             onShared: (used) => sharedAIRef.current.noteUse(used),
             getNotebookCells: (path) => notebookCellsRef.current?.(path) ?? null,
+            getCapabilities: () => aiCapabilitiesRef.current?.() ?? null,
           })
         : undefined,
     []
@@ -479,6 +480,7 @@ export default function App() {
   // options.kind 'results': Tandem sending back what the assistant's actions
   // did (useAssistantActions), step: how many automatic steps so far.
   const aiActionsRef = useRef(null);
+  const aiCapabilitiesRef = useRef(null);
   const aiModeRef = useRef(prefs.aiMode || 'ask');
   aiModeRef.current = prefs.aiMode || 'ask';
   const sendPrompt = useCallback(
@@ -712,11 +714,97 @@ export default function App() {
         actionStops.current.install = () => handle.cancel();
       }),
     run: (action) => (isNotebook(action.path) ? runNotebookForAI(action) : runScriptForAI(action)),
+    act: (action, onLog) => actForAI(action, onLog),
     stop: (action) => {
       if (action.type === 'install') actionStops.current.install?.();
+      else if (action.type === 'terminal') actionStops.current.terminal?.();
+      else if (action.type !== 'run') return;
       else if (isNotebook(action.path)) actionStops.current.notebook?.();
       else exec.stop();
     },
+  };
+  // What Tandem can do here for the assistant: it is told only these
+  // (src/lib/aiActions.js). Deleting and terminal commands always ask first.
+  const aiCapabilities = () => {
+    const can = ['install', 'run', 'download', 'open', 'panel'];
+    if (ws.renameFile) can.push('rename');
+    if (ws.removeFile && (!inCowork || cowork.can(cowork.project, 'removeFiles'))) can.push('delete');
+    if (terminalAvailable && !IS_IPAD) can.push('terminal');
+    return can;
+  };
+  aiCapabilitiesRef.current = aiCapabilities;
+  const RESULT_TABS = { output: 'Output', variables: 'Variables', charts: 'Charts', runs: 'Runs', terminal: 'Terminal' };
+  // The other actions: a copy to download, renaming, deleting (kept in
+  // .tandem/trash here), opening a file or a panel, one terminal command.
+  const actForAI = async (action, onLog) => {
+    const busy = exec.session && !exec.session.finished && exec.session.path === action.path;
+    switch (action.type) {
+      case 'download':
+        await saveFileCopy(action.path, action.as);
+        return { ok: true, summary: `a copy was handed to the device to save as ${action.as} (the developer chooses where).` };
+      case 'rename': {
+        if (!ws.renameFile) return { ok: false, summary: 'didn’t rename: files can’t be renamed here.' };
+        if (busy) return { ok: false, summary: 'didn’t rename: that file is running. Stop it first.' };
+        const error = await ws.renameFile(action.path, action.to);
+        return error ? { ok: false, summary: `didn’t rename: ${error}` } : { ok: true, summary: `renamed to ${action.to}.` };
+      }
+      case 'delete': {
+        if (!ws.removeFile) return { ok: false, summary: 'didn’t delete: files can’t be deleted here.' };
+        if (busy) return { ok: false, summary: 'didn’t delete: that file is running. Stop it first.' };
+        if (inCowork && !cowork.can(cowork.project, 'removeFiles')) return { ok: false, summary: 'didn’t delete: only owners remove files in this shared project.' };
+        const r = await ws.removeFile(action.path);
+        if (r?.error) return { ok: false, summary: `didn’t delete: ${r.error}` };
+        return { ok: true, summary: r?.kept ? `deleted (kept in ${r.kept}, where it can be got back).` : 'deleted.' };
+      }
+      case 'open': {
+        if (typeof ws.files[action.path] !== 'string') return { ok: false, summary: `didn’t open: ${action.path} can’t be shown in the editor.` };
+        ws.openFile(action.path);
+        setReviewingId(null);
+        if (action.line) setRevealRequest({ path: action.path, line: action.line, column: 1, key: Date.now() });
+        return { ok: true, summary: `opened${action.line ? ` at line ${action.line}` : ''}.` };
+      }
+      case 'panel': {
+        const tab = RESULT_TABS[action.name];
+        if (tab === 'Terminal' && !terminalAvailable) return { ok: false, summary: 'not shown: there is no terminal here.' };
+        if (tab) {
+          setResultsOpen(true);
+          setResultsTab(tab);
+        } else if (action.name === 'files') {
+          if (compact) setSidebarOverlay(true);
+          else update({ sidebarOpen: true });
+        } else if (action.name === 'python' || action.name === 'sql') {
+          if (!IS_LOCAL || inCowork) return { ok: false, summary: 'not shown: the SQL workspace is only in this device’s project.' };
+          setWorkspace(action.name);
+        }
+        return { ok: true, summary: 'shown.' };
+      }
+      case 'terminal': {
+        const target = inCowork && cowork.live ? backend.forScope('shared', cowork.project.id) : backend;
+        if (!terminalAvailable || IS_IPAD || !target?.startJob) return { ok: false, summary: 'didn’t run: there is no terminal here.' };
+        return new Promise((resolve) => {
+          let log = '';
+          const handle = target.startJob(
+            { kind: 'shell', command: action.command },
+            {
+              onOutput: (text) => {
+                log = (log + text).slice(-40_000);
+                onLog(log);
+              },
+              onFinish: (result) => {
+                delete actionStops.current.terminal;
+                const detail = log.trim() ? `Output (last part):\n${log.slice(-4000)}` : 'No output.';
+                if (result.status === 'success') resolve({ ok: true, summary: 'finished (exit code 0).', detail });
+                else if (result.status === 'cancelled') resolve({ ok: false, summary: 'was stopped.', detail });
+                else resolve({ ok: false, summary: `failed: ${result.message || `exit code ${result.exitCode ?? '?'}`}`, detail });
+              },
+            }
+          );
+          actionStops.current.terminal = () => handle.cancel();
+        });
+      }
+      default:
+        return { ok: false, summary: 'Tandem doesn’t know that action.' };
+    }
   };
   const runScriptForAI = (action) =>
     new Promise((resolve) => {
@@ -1349,10 +1437,13 @@ export default function App() {
   // Every file downloads: what the editor holds for it (unsaved edits too), else
   // its bytes from the project (images, databases). In a shared project,
   // everyone renames too; owners remove.
+  const saveFileCopy = async (path, name = fileName(path)) => {
+    const raw = !inCowork && backend?.readRaw ? (p) => backend.readRaw(p) : null;
+    saveBlob(name, await fileBlob(path, { text: ws.files?.[path], readRaw: raw }));
+  };
   const downloadFile = async (path) => {
     try {
-      const raw = !inCowork && backend?.readRaw ? (p) => backend.readRaw(p) : null;
-      saveBlob(fileName(path), await fileBlob(path, { text: ws.files?.[path], readRaw: raw }));
+      await saveFileCopy(path);
     } catch (e) {
       notify(`Couldn't download ${path}: ${e.message}`);
     }
@@ -1734,8 +1825,8 @@ export default function App() {
             }
             aiModel={assistantModel}
             aiMode={prefs.aiMode || 'ask'}
-            onAIMode={IS_LOCAL && !IS_IPAD ? setAIMode : null}
-            actionHandlers={IS_LOCAL && !IS_IPAD ? aiActions : null}
+            onAIMode={IS_LOCAL ? setAIMode : null}
+            actionHandlers={IS_LOCAL ? aiActions : null}
             onRetry={(r) => sendPrompt(r.prompt, { intent: r.intent, context: r.context })}
             onAttach={canAttach ? attachFiles : null}
             onAttachPath={canAttach ? attachPath : null}

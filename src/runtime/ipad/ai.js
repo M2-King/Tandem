@@ -4,6 +4,7 @@
 // Keychain, so the key never reaches this page.
 
 import Anthropic from '@anthropic-ai/sdk';
+import { actionsPrompt, parseActions } from '../../lib/aiActions.js';
 
 const PLACEHOLDER_KEY = 'tandem-proxy-key'; // replaced by the app with the real key
 const MAX_FILE_CHARS = 120_000;
@@ -36,9 +37,14 @@ For a notebook (.ipynb), never write the file. Change its cells instead, one blo
 ...the complete new code of that cell...
 </tandem-cell>
 
-A new code cell: cell="new" after="3" (after cell 3; after="0" puts it first). Use as many cell blocks as the change needs, all in one notebook. As with a file block: no \`\`\` fences inside, one or two sentences before the blocks, the changes as "- " lines after them. Tandem shows them as a change the developer reviews and applies to those cells.
+A new code cell: cell="new" after="3" (after cell 3; after="0" puts it first). Use as many cell blocks as the change needs, all in one notebook. As with a file block: no \`\`\` fences inside, one or two sentences before the blocks, the changes as "- " lines after them. Tandem shows them as a change the developer reviews and applies to those cells.`;
 
-Never claim you ran the code.`;
+// The instructions with what Tandem can do on this iPad (the page says: run,
+// install, download, rename, delete, open, panel; there is no terminal).
+export function systemFor(request) {
+  const acting = actionsPrompt(request.capabilities);
+  return `${SYSTEM}\n\n${acting || 'Never claim you ran the code.'}`;
+}
 
 // A file block, also as models sometimes write it: 'single quotes', spaces,
 // or the whole block inside a \`\`\` fence.
@@ -215,6 +221,11 @@ function contextMessage(request, projectFiles) {
     if (out.trim()) lines.push(`Output (stdout and stderr, last part):\n${out}`);
     parts.push(lines.join('\n'));
   }
+  if (request.intent === 'results') {
+    // Not the developer: Tandem, with what the actions of the last answer did (as ai_chat.py).
+    parts.push(`From Tandem (not the developer): ${String(request.prompt || '').trim()}\n\nContinue the task: the next step, or say briefly that it is done.`);
+    return parts.join('\n\n');
+  }
   const hint = { fix: ' (they want a fix)', explain: ' (they want an explanation, no change)' }[request.intent] || '';
   parts.push(`Request${hint}: ${String(request.prompt || '').trim()}`);
   return parts.join('\n\n');
@@ -253,6 +264,18 @@ export function parseReply(text, request) {
     return { kind: 'answer', text: `${before}\n\n(The suggested file is the same as yours, so there is nothing to apply.)` };
   }
   return { kind: 'proposal', path, new_content: next, text: before || `Proposed change to ${path}.`, summary };
+}
+
+// The answer with what it asks Tandem to do taken out as actions (checked
+// against the project's files), as ai_chat.py's parse_reply.
+export function parseAnswer(text, request, paths = null) {
+  const block = FILE_BLOCK.exec(text);
+  const created = block ? [block[1].trim().replace(/^\.\//, '')] : [];
+  const { text: rest, actions, problems } = parseActions(text, { files: paths, capabilities: request.capabilities, created });
+  const result = rest || !actions.length ? parseReply(rest, request) : { kind: 'answer', text: '' };
+  if (actions.length) result.actions = actions;
+  if (problems.length) result.text = `${(result.text || '').trimEnd()}\n\n${problems.map((p) => `_${p}_`).join('\n')}`.trim();
+  return result;
 }
 
 export function createIpadAI({ api, token, settings }) {
@@ -354,11 +377,14 @@ export function createIpadAI({ api, token, settings }) {
       };
     }
     let text;
+    let paths = null;
+    const system = systemFor(request);
     try {
-      const turn = userTurn(provider.provider, contextMessage(request, await projectPaths(request)), attachmentList(request));
+      paths = await projectPaths(request);
+      const turn = userTurn(provider.provider, contextMessage(request, paths), attachmentList(request));
       const messages = [...history(request), turn];
       if (provider.provider === 'anthropic') {
-        const params = { model: provider.model, max_tokens: MAX_TOKENS, system: SYSTEM, messages };
+        const params = { model: provider.model, max_tokens: MAX_TOKENS, system, messages };
         const client = anthropic();
         // If a safety classifier declines, Anthropic retries on a fallback model in the same call.
         const useFallback = FALLBACK_MODELS.has(provider.model) && provider.base_url.replace(/\/$/, '') === 'https://api.anthropic.com';
@@ -371,13 +397,13 @@ export function createIpadAI({ api, token, settings }) {
       } else if (provider.provider === 'openai') {
         const data = await proxyJSON('openai', 'chat/completions', {
           method: 'POST',
-          body: { model: provider.model, messages: [{ role: 'system', content: SYSTEM }, ...messages] },
+          body: { model: provider.model, messages: [{ role: 'system', content: system }, ...messages] },
         });
         text = data?.choices?.[0]?.message?.content || '';
       } else {
         const data = await proxyJSON('ollama', 'api/chat', {
           method: 'POST',
-          body: { model: provider.model, stream: false, messages: [{ role: 'system', content: SYSTEM }, ...messages] },
+          body: { model: provider.model, stream: false, messages: [{ role: 'system', content: system }, ...messages] },
         });
         text = data?.message?.content || '';
       }
@@ -386,7 +412,7 @@ export function createIpadAI({ api, token, settings }) {
       if (e instanceof AssistError) return { kind: 'error', text: e.message };
       return { kind: 'error', text: anthropicError(e) || e.message };
     }
-    return { ...parseReply(text, request), model: provider.model, provider: provider.label };
+    return { ...parseAnswer(text, request, paths), model: provider.model, provider: provider.label };
   }
 
   // No AI of your own: the AI the project's owner shares, through the
@@ -417,6 +443,8 @@ export function createIpadAI({ api, token, settings }) {
           paths: Object.keys(request.files || {}).slice(0, 6),
           last_run: request.last_run,
           history: (request.history || []).slice(-8).map((m) => ({ role: m.role, text: m.text })),
+          // What Tandem can do on this iPad (the function adds the tags for them to its instructions).
+          ...(Array.isArray(request.capabilities) ? { capabilities: request.capabilities } : {}),
           ...(attached.length ? { attachments: attached } : {}),
         }),
         signal,
@@ -430,7 +458,7 @@ export function createIpadAI({ api, token, settings }) {
     if (data.stop_reason === 'refusal') return { kind: 'error', text: 'The model declined this request.' };
     let text = String(data.text || '');
     if (data.stop_reason === 'max_tokens') text += '\n\n[cut off: the answer was too long]';
-    const result = parseReply(text, request);
+    const result = parseAnswer(text, request, Array.isArray(request.file_list) ? request.file_list : null);
     if (attached.length && data.attachments_seen === undefined) result.text = `${(result.text || '').trimEnd()}\n\n${OLD_SHARED_AI}`;
     return {
       ...result,

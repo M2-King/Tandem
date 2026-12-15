@@ -1,4 +1,5 @@
-"""Long tasks with a live log: creating an environment, installing packages.
+"""Long tasks with a live log: creating an environment, installing packages,
+a command the assistant asked for (after the person clicked).
 
 One job at a time. Each runs the exact command the person approved, streams
 its output to the window that started it, and can be cancelled. The job ends
@@ -42,11 +43,12 @@ class JobManager:
         self.current: Job | None = None
 
     async def start(self, job_id: str, kind: str, command: list[str], cwd: Path, send: Send,
-                    on_done: Callable[[Job, int], Awaitable[dict]]) -> None:
-        """Run command; on_done(job, exit code) returns extra fields for the finish event."""
+                    on_done: Callable[[Job, int], Awaitable[dict]], python: Path | None = None) -> None:
+        """Run command; on_done(job, exit code) returns extra fields for the finish event.
+        python: the environment to activate (default: the command's own Python)."""
         if self.current is not None:
-            raise JobError("Another environment task is still running. Wait for it to finish, or cancel it.")
-        python = Path(command[0])
+            raise JobError("Another task (installing, or a command) is still running. Wait for it to finish, or cancel it.")
+        python = python or Path(command[0])
         env = child_env(python, {"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PIP_NO_INPUT": "1"})
         try:
             proc = await asyncio.create_subprocess_exec(

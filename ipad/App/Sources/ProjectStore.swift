@@ -149,4 +149,45 @@ final class ProjectStore {
         try data.write(to: url, options: .atomic)
         return ["path": rel, "size": data.count]
     }
+
+    /// Rename or move a project file (into a folder, made if needed); never over another file.
+    func rename(_ rel: String, to: String) throws -> [String: Any] {
+        let source = try resolve(rel)
+        var folder: ObjCBool = false
+        guard fm.fileExists(atPath: source.path, isDirectory: &folder), !folder.boolValue else {
+            throw APIError(status: 400, message: "\(rel) doesn't exist.")
+        }
+        if to.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0.hasPrefix(".") || Self.skipDirs.contains(String($0)) }) {
+            throw APIError(status: 400, message: "Tandem doesn't put project files at \(to) (hidden or skipped folders).")
+        }
+        let target = try resolve(to)
+        if fm.fileExists(atPath: target.path) { throw APIError(status: 400, message: "\(to) already exists.") }
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: source, to: target)
+        return ["path": to]
+    }
+
+    /// Delete a project file: it is moved to .tandem/trash/<when>/, where it can be got back.
+    func remove(_ rel: String) throws -> [String: Any] {
+        let source = try resolve(rel)
+        var folder: ObjCBool = false
+        guard fm.fileExists(atPath: source.path, isDirectory: &folder), !folder.boolValue else {
+            throw APIError(status: 400, message: "\(rel) doesn't exist.")
+        }
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let stamp = format.string(from: Date())
+        let trash = root.appendingPathComponent(".tandem/trash", isDirectory: true)
+        var name = stamp
+        var n = 2
+        while fm.fileExists(atPath: trash.appendingPathComponent(name).appendingPathComponent(rel).path) {
+            name = "\(stamp) (\(n))"
+            n += 1
+        }
+        let target = trash.appendingPathComponent(name).appendingPathComponent(rel)
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: source, to: target)
+        return ["path": rel, "kept": ".tandem/trash/\(name)/\(rel)"]
+    }
 }

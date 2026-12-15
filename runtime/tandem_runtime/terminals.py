@@ -67,6 +67,15 @@ def _q(text: str) -> str:
     return "'" + text.replace("'", "'\\''") + "'"
 
 
+def one_command(text: str) -> list[str]:
+    """A command run once, without a terminal (the assistant's, after the
+    person clicked): PowerShell on Windows, bash (or sh) elsewhere."""
+    if sys.platform == "win32":
+        shell = shutil.which("pwsh.exe") or shutil.which("powershell.exe") or "powershell.exe"
+        return [shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", text]
+    return [shutil.which("bash") or "/bin/sh", "-c", text]
+
+
 def shell_command(python: Path | None, env: dict, scratch: Path) -> list[str]:
     """The shell to start. The project's environment is activated after the
     person's own startup files (which may put other Pythons first), as

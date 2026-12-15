@@ -10,6 +10,9 @@
 //     go back by themselves and the model's next answer arrives.
 //   Auto for safe actions: Install waits; Run starts by itself after it.
 //   Auto for everything: nothing to click; installed, run, answered.
+// Files and the terminal: rename, download, open, show a panel go ahead in
+//   Auto for everything; delete and a terminal command still wait for a click
+//   (the command shown first); the results go back to the model.
 // The Terminal (Ctrl+`): a shell in the project, the project's .venv active.
 // And: the model is told the environment (the missing package, where it is
 // imported) and Tandem's tools; the results it reads say what happened.
@@ -35,6 +38,20 @@ function reply(messages) {
   const last = messages.at(-1)?.content || '';
   if (last.includes('Run nb.ipynb')) return 'Cell 3 divides by zero.';
   if (last.includes('Request: run my notebook')) return 'Running cells 1–3.\n<tandem-run path="nb.ipynb" cells="1-3"/>';
+  if (last.includes('Request: tidy up the files')) {
+    return [
+      'Tidying up.',
+      '<tandem-rename path="old_notes.txt" to="notes/notes.txt"/>',
+      '<tandem-download path="notes/notes.txt" as="notes-copy.txt"/>',
+      '<tandem-open path="main.py" line="2"/>',
+      '<tandem-panel name="variables"/>',
+      '<tandem-delete path="scratch.py"/>',
+      '<tandem-terminal>',
+      'echo TERM-$((6*7)) && python -c "import sys; print(\'PREFIX=\' + sys.prefix)"',
+      '</tandem-terminal>',
+    ].join('\n');
+  }
+  if (last.includes('old_notes.txt to notes/notes.txt')) return 'Tidied up.';
   if (last.includes('From Tandem (not the developer): Results of what you asked Tandem to do')) {
     return /Run main\.py: finished/.test(last) && /Install six: installed/.test(last)
       ? 'It works now: main.py printed the six version.'
@@ -63,6 +80,8 @@ const model = http.createServer((req, res) => {
   // A project with its own environment, where six isn't installed.
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'tandem-ai-actions-'));
   fs.writeFileSync(path.join(project, 'main.py'), 'import six\nprint("six", six.__version__)\n');
+  fs.writeFileSync(path.join(project, 'old_notes.txt'), 'remember the milk\n');
+  fs.writeFileSync(path.join(project, 'scratch.py'), 'x = 1\n');
   execFileSync(PY, ['-m', 'venv', path.join(project, '.venv')]);
   const venvPy = path.join(project, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
   const config = fs.mkdtempSync(path.join(os.tmpdir(), 'tandem-ai-config-'));
@@ -156,6 +175,39 @@ const model = http.createServer((req, res) => {
   check((await answers()) === 3, 'Auto for everything: installed, ran and answered with no clicks');
   check((await page.locator('.ai-mode').innerText()).includes('Auto: all'), 'the mode shows in the panel');
   await page.screenshot({ path: path.join(OUT, 'ai-actions-auto.png') });
+
+  // ---- Files and the terminal (still Auto for everything).
+  const downloaded = page.waitForEvent('download', { timeout: 60000 });
+  await ask('tidy up the files');
+  const system = () => JSON.stringify(seen.at(-1).messages[0]);
+  await card('Delete scratch.py').locator('button', { hasText: 'Delete' }).waitFor({ timeout: 60000 });
+  check(/<tandem-terminal>/.test(system()) && /<tandem-delete/.test(system()) && /<tandem-rename/.test(system()), 'the model was told it can rename, delete and run commands here');
+  check(fs.existsSync(path.join(project, 'notes', 'notes.txt')) && !fs.existsSync(path.join(project, 'old_notes.txt')), 'Auto for everything: old_notes.txt was moved to notes/notes.txt');
+  check((await page.locator('.file-row', { hasText: 'notes.txt' }).count()) >= 1, 'the file list shows it where it is now');
+  const file = await downloaded;
+  check(file.suggestedFilename() === 'notes-copy.txt' && fs.readFileSync(await file.path(), 'utf8') === 'remember the milk\n', 'it downloaded a copy, named as asked');
+  check((await page.locator('.tab.is-active').innerText()).includes('main.py'), 'it opened main.py');
+  check((await page.getByRole('tab', { name: 'Variables' }).getAttribute('aria-selected')) === 'true', 'it showed the Variables panel');
+  check((await state('Delete scratch.py')) === 'Waiting for you (always asks).' && fs.existsSync(path.join(project, 'scratch.py')),
+    'deleting waits for a click even in Auto for everything');
+  await page.screenshot({ path: path.join(OUT, 'ai-actions-files.png') });
+  await card('Delete scratch.py').locator('button', { hasText: 'Delete' }).click();
+  await card('Run a command').locator('button', { hasText: 'Run command' }).waitFor({ timeout: 30000 });
+  const trash = path.join(project, '.tandem', 'trash');
+  check(!fs.existsSync(path.join(project, 'scratch.py')) && fs.readdirSync(trash).some((d) => fs.existsSync(path.join(trash, d, 'scratch.py'))),
+    'scratch.py was deleted after the click, kept in .tandem/trash');
+  check(/kept in \.tandem\/trash/.test(await state('Delete scratch.py')), 'the card says where it was kept');
+  const shown = await card('Run a command').locator('.ai-action-command').innerText();
+  check(shown.includes('echo TERM-$((6*7))') && (await state('Run a command')) === 'Waiting for you (always asks).',
+    'the terminal command is shown exactly, and waits for a click');
+  await page.screenshot({ path: path.join(OUT, 'ai-actions-terminal.png') });
+  await card('Run a command').locator('button', { hasText: 'Run command' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.msg-assistant .msg-body')].some((e) => e.innerText.includes('Tidied up.')), null, { timeout: 60000 });
+  const log = await card('Run a command').locator('.ai-action-log').innerText();
+  check(log.includes('TERM-42') && log.includes(`PREFIX=${path.join(project, '.venv')}`), 'the command ran in the project, with its .venv active; its output shows');
+  const tidy = seen.at(-1).messages.at(-1).content;
+  check(/Rename old_notes\.txt to notes\/notes\.txt: renamed/.test(tidy) && /Delete scratch\.py: deleted/.test(tidy) && /TERM-42/.test(tidy),
+    'the results went back to the model: renamed, deleted, and the command’s output');
 
   // ---- The Terminal (Ctrl+`): a shell in the project folder, its .venv active.
   await page.keyboard.press('Control+Backquote');

@@ -762,7 +762,7 @@ export function useCoworkLive({ notify }) {
         await api.removeFile(id, path);
       } catch (e) {
         if (!lostAccess(e)) notify(e.message);
-        return;
+        return { error: e.message }; // (the assistant's Delete reports it)
       }
       const files = { ...filesRef.current };
       delete files[path];

@@ -59,7 +59,7 @@ jobs:
         run: npm run -s test:sql
       - name: Package names on iPad (as code imports them, notebooks, namespaces)
         run: npm run -s test:packages
-      - name: Assistant changes to notebook cells
+      - name: Assistant changes to notebook cells, and what it asks Tandem to do
         run: npm run -s test:assistant
       - name: Pinch to change the text size
         run: npm run -s test:touchpad

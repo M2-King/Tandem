@@ -233,6 +233,69 @@ export function useDiskWorkspace(onSave, backend, { notify } = {}) {
     [backend]
   );
 
+  // Rename or move a file (the assistant's, after the person allowed it); its
+  // tab, breakpoints and text follow it. Returns an error message, or null.
+  const renameFile = useCallback(
+    async (from, to) => {
+      await flush();
+      try {
+        await backend.renameFile(from, to);
+      } catch (e) {
+        return e.message;
+      }
+      const move = (o) => {
+        if (!(from in o)) return o;
+        const { [from]: value, ...rest } = o;
+        return { ...rest, [to]: value };
+      };
+      latest.current = move(latest.current);
+      hashes.current = move(hashes.current);
+      setFiles(move);
+      setUnreadable(move);
+      setFileOrder((order) => [...new Set(order.map((p) => (p === from ? to : p)))].sort());
+      setUi((u) => ({
+        ...u,
+        openTabs: u.openTabs.map((p) => (p === from ? to : p)),
+        activePath: u.activePath === from ? to : u.activePath,
+        breakpoints: move(u.breakpoints),
+      }));
+      return null;
+    },
+    [backend, flush]
+  );
+
+  // Delete a file (kept in .tandem/trash). Returns { error } or { kept }.
+  const removeFile = useCallback(
+    async (path) => {
+      clearTimeout(pending.current.get(path));
+      pending.current.delete(path);
+      let result;
+      try {
+        result = await backend.removeFile(path);
+      } catch (e) {
+        return { error: e.message };
+      }
+      const drop = (o) => {
+        if (!(path in o)) return o;
+        const { [path]: _gone, ...rest } = o;
+        return rest;
+      };
+      latest.current = drop(latest.current);
+      hashes.current = drop(hashes.current);
+      setFiles(drop);
+      setUnreadable(drop);
+      setFileOrder((order) => order.filter((p) => p !== path));
+      setUi((u) => {
+        const index = u.openTabs.indexOf(path);
+        const openTabs = u.openTabs.filter((p) => p !== path);
+        const activePath = u.activePath === path ? openTabs[Math.min(index, openTabs.length - 1)] || null : u.activePath;
+        return { ...u, openTabs, activePath, breakpoints: drop(u.breakpoints) };
+      });
+      return { kept: result?.kept };
+    },
+    [backend]
+  );
+
   // A file created outside the editor (a database the SQL workspace saved): list it.
   const noteFile = useCallback((path) => setFileOrder((order) => (order.includes(path) ? order : [...order, path].sort())), []);
 
@@ -315,6 +378,8 @@ export function useDiskWorkspace(onSave, backend, { notify } = {}) {
     toggleBreakpoint,
     createFile,
     addFiles,
+    renameFile,
+    removeFile,
     noteFile,
     flush,
     resetFile: () => {},

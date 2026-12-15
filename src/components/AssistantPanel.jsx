@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, Square, X, Check, Loader2, Code2, BarChart3, AlertCircle, ArrowDown, RotateCcw, Sparkles, ChevronRight, MessageSquareText, Wrench, Lightbulb, FileCode2, Table2, History, Users, Package, Play, ShieldCheck, Zap, Hand, CornerDownRight, Paperclip, FileText, FileImage } from 'lucide-react';
+import { ArrowUp, Square, X, Check, Loader2, Code2, BarChart3, AlertCircle, ArrowDown, RotateCcw, Sparkles, ChevronRight, MessageSquareText, Wrench, Lightbulb, FileCode2, Table2, History, Users, Package, Play, ShieldCheck, Zap, Hand, CornerDownRight, Paperclip, FileText, FileImage, Download, FilePen, Trash2, FileSearch, PanelBottom, SquareTerminal } from 'lucide-react';
 import Menu, { MenuItem } from './Menu.jsx';
 import { AI_MODES, AI_MODE_ORDER, autoAllowed } from '../state/useAssistantActions.js';
 import TandemMark from './TandemMark.jsx';
@@ -102,10 +102,43 @@ function StepTrace({ stages }) {
   );
 }
 
-const actionTitle = (a) =>
-  a.type === 'install'
-    ? `Install ${a.packages.join(', ')}`
-    : `Run ${a.path.split('/').pop()}${a.cells ? ` · cell${a.cells.length > 1 ? 's' : ''} ${cellRange(a.cells)}` : ''}`;
+// How each kind of action shows: icon, its button, and what it says while it
+// runs and when it ended well (a result's own summary comes first).
+const ACTION_KINDS = {
+  install: { icon: Package, verb: 'Install', running: 'Installing into the project’s environment…', done: 'Installed.' },
+  run: { icon: Play, verb: 'Run', running: 'Running…', done: 'Finished.' },
+  download: { icon: Download, verb: 'Download', running: 'Preparing the copy…', done: 'Handed over to save.' },
+  rename: { icon: FilePen, verb: 'Rename', running: 'Renaming…', done: 'Renamed.' },
+  delete: { icon: Trash2, verb: 'Delete', running: 'Deleting…', done: 'Deleted.' },
+  open: { icon: FileSearch, verb: 'Open', running: 'Opening…', done: 'Opened.' },
+  panel: { icon: PanelBottom, verb: 'Show', running: 'Opening…', done: 'Shown.' },
+  terminal: { icon: SquareTerminal, verb: 'Run command', running: 'Running the command…', done: 'Finished.' },
+};
+const PANEL_NAMES = { output: 'Output', variables: 'Variables', charts: 'Charts', runs: 'Runs', terminal: 'the Terminal', files: 'the file list', python: 'the Python workspace', sql: 'the SQL workspace' };
+
+const actionTitle = (a) => {
+  const name = (p) => p.split('/').pop();
+  switch (a.type) {
+    case 'install':
+      return `Install ${a.packages.join(', ')}`;
+    case 'run':
+      return `Run ${name(a.path)}${a.cells ? ` · cell${a.cells.length > 1 ? 's' : ''} ${cellRange(a.cells)}` : ''}`;
+    case 'download':
+      return `Download ${name(a.path)}${a.as && a.as !== name(a.path) ? ` as ${a.as}` : ''}`;
+    case 'rename':
+      return name(a.path) === name(a.to) ? `Move ${a.path} to ${a.to.split('/').slice(0, -1).join('/') || 'the top folder'}` : `Rename ${a.path} to ${a.to}`;
+    case 'delete':
+      return `Delete ${a.path}`;
+    case 'open':
+      return `Open ${name(a.path)}${a.line ? `, line ${a.line}` : ''}`;
+    case 'panel':
+      return `Show ${PANEL_NAMES[a.name] || a.name}`;
+    case 'terminal':
+      return 'Run a command in the terminal';
+    default:
+      return a.type;
+  }
+};
 function cellRange(cells) {
   const parts = [];
   for (let i = 0; i < cells.length; i++) {
@@ -127,13 +160,15 @@ function ActionCards({ message, mode, actionHandlers, proposalPending }) {
   return (
     <ul className="ai-actions" aria-label="What the assistant asked Tandem to do">
       {actions.map((a) => {
-        const Icon = a.type === 'install' ? Package : Play;
+        const kind = ACTION_KINDS[a.type] || ACTION_KINDS.run;
+        const Icon = kind.icon;
         const waiting = a.status === 'pending';
         const myTurn = waiting && a.id === firstWaiting?.id && !anyRunning;
         const auto = waiting && autoAllowed(mode, a);
-        const verb = a.type === 'install' ? 'Install' : proposalPending ? 'Apply change & run' : 'Run';
+        const moves = a.type === 'rename' && a.path.split('/').pop() === a.to.split('/').pop();
+        const verb = a.type === 'run' && proposalPending ? 'Apply change & run' : moves ? 'Move' : kind.verb;
         return (
-          <li key={a.id} className={`ai-action is-${a.status}`}>
+          <li key={a.id} className={`ai-action is-${a.status}${a.type === 'terminal' ? ' has-command' : ''}`}>
             <span className="ai-action-icon" aria-hidden="true">
               {a.status === 'running' ? <Loader2 size={15} className="spin" /> : a.status === 'done' ? <Check size={15} /> : a.status === 'failed' ? <AlertCircle size={15} /> : <Icon size={15} />}
             </span>
@@ -141,13 +176,11 @@ function ActionCards({ message, mode, actionHandlers, proposalPending }) {
               <span className="ai-action-title">{actionTitle(a)}</span>
               <span className="ai-action-state" aria-live="polite">
                 {a.status === 'running'
-                  ? a.type === 'install'
-                    ? 'Installing into the project’s environment…'
-                    : 'Running…'
+                  ? kind.running
                   : a.status === 'done'
                     ? a.type === 'install'
-                      ? 'Installed.'
-                      : a.result?.summary || 'Finished.'
+                      ? kind.done
+                      : a.result?.summary || kind.done
                     : a.status === 'failed'
                       ? a.stopped
                         ? 'Stopped.'
@@ -159,10 +192,13 @@ function ActionCards({ message, mode, actionHandlers, proposalPending }) {
                         : auto
                           ? 'Starting…'
                           : myTurn
-                            ? 'Waiting for you.'
+                            ? a.type === 'delete' || a.type === 'terminal'
+                              ? 'Waiting for you (always asks).'
+                              : 'Waiting for you.'
                             : 'After the step above.'}
               </span>
-              {a.type === 'install' && a.log && (a.status === 'running' || a.status === 'failed') && (
+              {a.type === 'terminal' && <pre className="ai-action-command">{a.command}</pre>}
+              {(a.type === 'install' || a.type === 'terminal') && a.log && a.status !== 'pending' && a.status !== 'skipped' && (a.type === 'terminal' || a.status !== 'done') && (
                 <pre className="ai-action-log">{a.log.split('\n').slice(-6).join('\n')}</pre>
               )}
             </div>
@@ -177,7 +213,7 @@ function ActionCards({ message, mode, actionHandlers, proposalPending }) {
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => actionHandlers.skip(message.id, a.id)}>
                     Skip
                   </button>
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => actionHandlers.approve(message.id, a.id)}>
+                  <button type="button" className={`btn btn-sm ${a.type === 'delete' ? 'btn-danger' : 'btn-primary'}`} onClick={() => actionHandlers.approve(message.id, a.id)}>
                     <Icon size={14} aria-hidden="true" /> {verb}
                   </button>
                 </>

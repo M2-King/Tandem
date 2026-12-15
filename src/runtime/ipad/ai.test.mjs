@@ -3,7 +3,7 @@
 // or to the project's shared AI (the cowork-ai function).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachmentList, attachmentText, createIpadAI, notebookText, OLD_SHARED_AI, SYSTEM, userTurn } from './ai.js';
+import { attachmentList, attachmentText, createIpadAI, notebookText, OLD_SHARED_AI, parseAnswer, SYSTEM, systemFor, userTurn } from './ai.js';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const PDF = 'JVBERi0xLjQKJcOkw7zDtsOfCg==';
@@ -90,4 +90,20 @@ test('a notebook is shown cell by cell, and the model is told to change cells, n
   assert.equal(notebookText('not json', 1000), null);
   assert.match(SYSTEM, /<tandem-cell path="notebook.ipynb" cell="3">/);
   assert.match(SYSTEM, /cell="new" after="3"/);
+});
+
+
+test('on iPad the assistant can act too, without a terminal', () => {
+  const ipad = ['install', 'run', 'download', 'rename', 'delete', 'open', 'panel'];
+  const system = systemFor({ capabilities: ipad });
+  assert.match(system, /<tandem-run path="main.py"\/>/);
+  assert.match(system, /<tandem-download /);
+  assert.doesNotMatch(system, /tandem-terminal/);
+  // An answer with a change and actions after it: the change, and the actions checked against the project.
+  const text = 'Renamed and fixed.\n<tandem-file path="main.py">\nprint(2)\n</tandem-file>\n- prints 2\n<tandem-rename path="old.py" to="lib/old.py"/>\n<tandem-terminal>ls</tandem-terminal>\n<tandem-run path="main.py"/>';
+  const r = parseAnswer(text, { capabilities: ipad, files: { 'main.py': 'print(1)\n' } }, ['main.py', 'old.py']);
+  assert.equal(r.kind, 'proposal');
+  assert.equal(r.new_content, 'print(2)\n');
+  assert.deepEqual(r.actions, [{ type: 'rename', path: 'old.py', to: 'lib/old.py' }, { type: 'run', path: 'main.py' }]);
+  assert.match(r.text, /terminal commands/);
 });

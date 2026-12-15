@@ -1,19 +1,33 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { MAX_STEPS } from './useAssistant.js';
+import { actionLabel } from '../lib/aiActions.js';
 
 // What the assistant may do on its own (the mode is chosen in its panel):
 //   ask   every action and every change waits for a click
-//   safe  changes to project files are applied and runs start on their own
-//         (Undo stays); installing packages still waits for a click
-//   auto  everything happens on its own
+//   safe  changes to project files are applied, and runs, downloads and
+//         opening files or panels go ahead (Undo stays); installs, renames
+//         wait for a click
+//   auto  everything goes ahead
+// Deleting a file and terminal commands always wait for a click.
 export const AI_MODES = {
-  ask: { label: 'Ask each time', short: 'Ask first', note: 'Every change, install and run waits for your click.' },
-  safe: { label: 'Auto for safe actions', short: 'Auto: safe', note: 'Changes are applied and runs start on their own (you can undo). Installing packages still asks.' },
-  auto: { label: 'Auto for everything', short: 'Auto: all', note: 'Changes, installs and runs all happen on their own. It stops after 8 steps.' },
+  ask: { label: 'Ask each time', short: 'Ask first', note: 'Every change, install, run and file action waits for your click.' },
+  safe: {
+    label: 'Auto for safe actions',
+    short: 'Auto: safe',
+    note: 'Changes are applied, and runs, downloads and opening files go ahead (you can undo). Installs, renames, deletes and terminal commands ask.',
+  },
+  auto: {
+    label: 'Auto for everything',
+    short: 'Auto: all',
+    note: 'Changes, installs, runs and renames go ahead. Deleting files and terminal commands still ask. It stops after 8 steps.',
+  },
 };
 export const AI_MODE_ORDER = ['ask', 'safe', 'auto'];
 
-export const autoAllowed = (mode, action) => mode === 'auto' || (mode === 'safe' && action.type === 'run');
+const ALWAYS_ASK = new Set(['delete', 'terminal']);
+const SAFE = new Set(['run', 'download', 'open', 'panel']);
+export const autoAllowed = (mode, action) => !ALWAYS_ASK.has(action.type) && (mode === 'auto' || (mode === 'safe' && SAFE.has(action.type)));
+
 const FINAL = new Set(['done', 'failed', 'skipped']);
 const clip = (text, max) => (text.length > max ? `…${text.slice(-max)}` : text);
 
@@ -21,15 +35,13 @@ const clip = (text, max) => (text.length > max ? `…${text.slice(-max)}` : text
 export function resultsText(actions) {
   const lines = ['Results of what you asked Tandem to do:'];
   for (const a of actions) {
-    if (a.type === 'install') {
-      const what = `Install ${a.packages.join(', ')}`;
+    const what = actionLabel(a);
+    if (a.status === 'skipped') lines.push(`- ${what}: not done (the developer skipped it).`);
+    else if (a.type === 'install') {
       if (a.status === 'done') lines.push(`- ${what}: installed.`);
-      else if (a.status === 'skipped') lines.push(`- ${what}: not done (the developer skipped it).`);
       else lines.push(`- ${what}: failed. ${a.result?.message || ''}${a.result?.log ? `\npip's last lines:\n${clip(a.result.log, 2500)}` : ''}`);
     } else {
-      const what = `Run ${a.path}${a.cells ? ` (cells ${a.cells.join(', ')})` : ''}`;
-      if (a.status === 'skipped') lines.push(`- ${what}: not done (the developer skipped it).`);
-      else lines.push(`- ${what}: ${a.result?.summary || (a.status === 'done' ? 'finished.' : 'failed.')}${a.result?.detail ? `\n${clip(a.result.detail, 4000)}` : ''}`);
+      lines.push(`- ${what}: ${a.result?.summary || (a.status === 'done' ? 'done.' : 'failed.')}${a.result?.detail ? `\n${clip(a.result.detail, 4000)}` : ''}`);
     }
   }
   return lines.join('\n');
@@ -40,8 +52,9 @@ export function resultsText(actions) {
 // back so the assistant can take the next step (at most MAX_STEPS in a row).
 //
 // perform: { install(packages, onLog) → { ok, message, log }, run(action) →
-// { ok, summary, detail }, stop(action) } (App: the runtime's installer, the
-// script runner, the notebook's kernel).
+// { ok, summary, detail }, act(action, onLog) → { ok, summary, detail } (the
+// other actions), stop(action) } (App: the runtime's installer, the script
+// runner, the notebook's kernel, the project's files, the terminal).
 export function useAssistantActions({ assistant, mode, accept, perform, send }) {
   const latest = useRef({});
   latest.current = { assistant, mode, accept, perform, send };
@@ -71,11 +84,10 @@ export function useAssistantActions({ assistant, mode, accept, perform, send }) 
     running.current = { messageId, actionId, stopped: false };
     a.updateAction(messageId, actionId, { status: 'running', startedAt: Date.now() });
     let result;
+    const onLog = (log) => a.updateAction(messageId, actionId, { log: clip(log, 4000) });
     try {
       result =
-        action.type === 'install'
-          ? await p.install(action.packages, (log) => a.updateAction(messageId, actionId, { log: clip(log, 4000) }))
-          : await p.run(action);
+        action.type === 'install' ? await p.install(action.packages, onLog) : action.type === 'run' ? await p.run(action) : await p.act(action, onLog);
     } catch (e) {
       result = { ok: false, message: e?.message || String(e), summary: `failed: ${e?.message || e}` };
     }

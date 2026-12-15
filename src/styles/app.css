@@ -7180,11 +7180,41 @@ html[data-shell='ipad'][data-windowed='true'] .toolbar {
   white-space: pre-wrap;
   word-break: break-all;
 }
+/* The exact command a terminal action runs, shown before the click. */
+.ai-action-command {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  max-height: 120px;
+  overflow: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: rgba(0, 0, 0, 0.28);
+  font-family: var(--font-code);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
 .ai-action-buttons {
   flex: none;
   display: flex;
   gap: 6px;
   align-self: center;
+}
+/* A card that shows a command: the buttons go under it, so the command reads in full. */
+.ai-action.has-command {
+  flex-wrap: wrap;
+}
+.ai-action.has-command .ai-action-main {
+  flex-basis: calc(100% - 36px);
+}
+.ai-action.has-command .ai-action-buttons {
+  flex-basis: 100%;
+  justify-content: flex-end;
+}
+.ai-action.has-command .ai-action-buttons:empty {
+  display: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .ai-action.is-running .ai-action-icon {

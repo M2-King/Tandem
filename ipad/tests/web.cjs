@@ -41,8 +41,18 @@ function fakeAnthropic() {
       if (req.method === 'GET') {
         return json(200, { data: [{ type: 'model', id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5', created_at: '2026-01-01T00:00:00Z' }], has_more: false, first_id: 'claude-opus-5-5', last_id: 'claude-opus-5-5' });
       }
+      const asked = JSON.parse(body).messages?.at(-1)?.content;
+      const turn = typeof asked === 'string' ? asked : (asked || []).map((b) => b.text || '').join('');
+      // The assistant acting on iPad: rename and run go through; a terminal command can't (there is none).
+      if (turn.includes('Results of what you asked Tandem to do')) return answer('Done on iPad.');
+      if (turn.includes('Request: tidy for iPad')) {
+        return answer('Tidying.\n<tandem-rename path="tidy_me.py" to="lib/tidy_me.py"/>\n<tandem-terminal>ls</tandem-terminal>\n<tandem-run path="lib/tidy_me.py"/>');
+      }
       const text = 'Loop until DONE.\n\n<tandem-file path="ask.py">\nwhile True:\n    raw = input("Number or DONE: ")\n    if raw == "DONE":\n        break\n    print(float(raw) * 2)\n</tandem-file>\n\n- Loop until DONE\n';
-      json(200, { id: 'msg_1', type: 'message', role: 'assistant', model: JSON.parse(body).model, content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } });
+      answer(text);
+      function answer(reply) {
+        json(200, { id: 'msg_1', type: 'message', role: 'assistant', model: JSON.parse(body).model, content: [{ type: 'text', text: reply }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } });
+      }
     });
   });
   return new Promise((resolve) => server.listen(18092, '127.0.0.1', () => resolve({ server, seen })));
@@ -109,6 +119,7 @@ function fakeAnthropic() {
   await put('complete.py', "clean = ' Python '.strip()\n");
   for (const [file, text] of Object.entries(trackpad.FILES)) await put(file, text);
   await put('typo.py', 'import json.decodr\n');
+  await put('tidy_me.py', "print('tidied')\n");
   await put('lab.sql', ORACLE_LAB);
   await put('q.sql', "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);\nINSERT INTO notes (body) VALUES ('hi'), ('there');\nSELECT count(*) AS n FROM notes;\n");
   await put('readdb.py', "import sqlite3\nc = sqlite3.connect('practice.db')\nprint('students', c.execute('select count(*) from students').fetchone()[0], 'notes', c.execute('select count(*) from notes').fetchone()[0])\n");
@@ -544,6 +555,26 @@ function fakeAnthropic() {
     `chat: the model got the image, the text file and the project file (${blocks.map((b) => b.type).join(', ')})`
   );
   check((await page.locator('.msg-user .attachment-chip').count()) === 2 && !(await page.locator('.composer .context-chip').count()), 'chat: the files show in the sent message and leave the composer');
+  // The assistant acting on iPad (Ask first): rename, then run; no terminal here.
+  await page.getByRole('button', { name: 'Send' }).waitFor({ timeout: 60000 }); // the answer before is in
+  await page.getByRole('textbox', { name: 'Message the assistant' }).fill('tidy for iPad');
+  await page.keyboard.press('Enter');
+  const actCard = (name) => page.locator('.ai-action', { hasText: name }).last();
+  await actCard('Move tidy_me.py to lib').locator('button', { hasText: 'Move' }).waitFor({ timeout: 60000 });
+  const told = JSON.parse(fake.seen.at(-1).body).system || '';
+  check(told.includes('<tandem-rename') && told.includes('<tandem-download') && !told.includes('<tandem-terminal>'), 'iPad: the assistant is told it can rename and download here, and that there is no terminal');
+  check((await page.locator('.msg-assistant .msg-body', { hasText: 'can’t run terminal commands' }).count()) >= 1, 'iPad: a terminal command it asks for anyway is left out, and it says so');
+  await actCard('Move tidy_me.py to lib').locator('button', { hasText: 'Move' }).click();
+  await actCard('Run tidy_me.py').locator('button', { hasText: 'Run' }).waitFor({ timeout: 30000 });
+  const listed = (await api('/api/files')).files.map((f) => f.path);
+  check(listed.includes('lib/tidy_me.py') && !listed.includes('tidy_me.py'), 'iPad: Move put the file in its folder in the project');
+  await actCard('Run tidy_me.py').locator('button', { hasText: 'Run' }).click();
+  await page.locator('.msg-assistant .msg-body', { hasText: 'Done on iPad.' }).waitFor({ timeout: 120000 });
+  const back = JSON.parse(fake.seen.at(-1).body).messages.at(-1).content;
+  const backText = typeof back === 'string' ? back : back.map((b) => b.text || '').join('');
+  check(/^From Tandem \(not the developer\): Results/m.test(backText) && /Move tidy_me\.py to lib\/tidy_me\.py: renamed/.test(backText) && /tidied/.test(backText),
+    'iPad: it ran the file where it is now, and the results went back to the model as Tandem’s');
+
   check(fake.seen.some((s) => s.path.startsWith('/v1/messages') && s.auth.includes(KEY)), 'the app sent the key to the provider');
   check(!bodies.some((b) => b.includes(KEY)), 'the key never reached the page');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
@@ -591,6 +622,8 @@ function fakeAnthropic() {
 })().catch(async (e) => {
   console.error('FAILED:', e.message.split('\n').slice(0, 3).join(' / '));
   if (currentPage) {
+    // (Kept with the simulator's screenshots when the iPad app's job runs this.)
+    await currentPage.screenshot({ path: 'ipad-simulator-web-failed.png' }).catch(() => {});
     await currentPage.getByRole('tab', { name: 'Output' }).click({ timeout: 3000 }).catch(() => {});
     console.error('--- results panel ---\n' + (await currentPage.locator('.results').innerText({ timeout: 3000 }).catch(() => '(none)')).slice(0, 3000));
   }

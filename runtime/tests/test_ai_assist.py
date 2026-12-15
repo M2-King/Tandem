@@ -419,3 +419,72 @@ def test_an_older_shared_ai_function_is_pointed_out(client, project, fake):
     # Without attachments, nothing to say.
     assert client.post("/api/ai/assist", json=shared_request(project, fake)).json()["text"] == "Hello."
     assert "attachments" not in Fake.seen[-1][2]
+
+
+ALL = ["install", "run", "download", "rename", "delete", "open", "panel", "terminal"]
+
+
+def test_every_kind_of_action_comes_back_checked_in_order(client, project, fake):
+    # The same tags as the iPad's and shared projects' assistants (src/lib/aiActions.js).
+    use_openai(client, fake)
+    for name in ("main.py", "old.py"):
+        (project / name).write_text("print(1)\n")
+    (project / "data").mkdir()
+    (project / "data" / "sales.csv").write_text("a\n1\n")
+    (project / "notes.ipynb").write_text(json.dumps(NOTEBOOK))
+    Fake.reply = "\n".join([
+        "I tidied the project.",
+        '<tandem-rename path="old.py" to="src/helpers.py"/>',
+        '<tandem-download path="data/sales.csv" as="sales-2026.csv"/>',
+        '<tandem-delete path="main.py"/>',
+        '<tandem-open path="src/helpers.py" line="12"/>',
+        '<tandem-panel name="Terminal"/>',
+        "<tandem-terminal>\ngit status --short\n</tandem-terminal>",
+        '<tandem-install packages="requests, numpy<2"/>',
+        '<tandem-run path="notes.ipynb" cells="2-3"/>',
+    ])
+    r = client.post("/api/ai/assist", json={"prompt": "tidy up", "capabilities": ALL}).json()
+    assert r["text"] == "I tidied the project."
+    assert r["actions"] == [
+        {"type": "install", "packages": ["requests", "numpy<2"]},
+        {"type": "rename", "path": "old.py", "to": "src/helpers.py"},
+        {"type": "download", "path": "data/sales.csv", "as": "sales-2026.csv"},
+        {"type": "delete", "path": "main.py"},
+        {"type": "open", "path": "src/helpers.py", "line": 12},
+        {"type": "panel", "name": "terminal"},
+        {"type": "terminal", "command": "git status --short"},
+        {"type": "run", "path": "notes.ipynb", "cells": [2, 3]},
+    ]
+    system = Fake.seen[-1][2]["messages"][0]["content"]
+    assert "<tandem-terminal>" in system and "<tandem-delete" in system and "always waits for the developer's click" in system
+    # Nothing was done here: the app carries actions out.
+    assert (project / "old.py").exists() and (project / "main.py").exists()
+
+
+def test_only_what_this_device_can_do(client, project, fake):
+    use_openai(client, fake)
+    (project / "main.py").write_text("print(1)\n")
+    Fake.reply = '<tandem-terminal command="ls"/>\n<tandem-open path="main.py"/>'
+    r = client.post("/api/ai/assist", json={"prompt": "x", "capabilities": [c for c in ALL if c != "terminal"]}).json()
+    assert r["actions"] == [{"type": "open", "path": "main.py"}] and "terminal commands" in r["text"]
+    assert "<tandem-terminal>" not in Fake.seen[-1][2]["messages"][0]["content"]
+    # An app that doesn't say: installs and runs, as before.
+    Fake.reply = '<tandem-delete path="main.py"/>'
+    r = client.post("/api/ai/assist", json={"prompt": "x"}).json()
+    assert "actions" not in r and "delete files" in r["text"]
+
+
+def test_actions_stay_in_the_project_and_code_is_not_an_action(client, project, fake):
+    use_openai(client, fake)
+    (project / "main.py").write_text("print(1)\n")
+    (project / "old.py").write_text("print(1)\n")
+    Fake.reply = ('<tandem-rename path="old.py" to="../evil.py"/>\n<tandem-rename path="old.py" to=".hidden/x.py"/>\n'
+                  '<tandem-rename path="old.py" to="main.py"/>\n<tandem-download path="main.py" as="../../x.py"/>\n'
+                  '```\n<tandem-delete path="main.py"/>\n```')
+    r = client.post("/api/ai/assist", json={"prompt": "x", "capabilities": ALL}).json()
+    assert r["actions"] == [{"type": "download", "path": "main.py", "as": "x.py"}]
+    assert r["text"].count("wasn't renamed") == 3 and '<tandem-delete path="main.py"/>' in r["text"]
+    # A rename, then a run of the new name; a deleted file can't be run.
+    Fake.reply = '<tandem-rename path="old.py" to="new.py"/>\n<tandem-run path="new.py"/>\n<tandem-delete path="main.py"/>\n<tandem-run path="main.py"/>'
+    r = client.post("/api/ai/assist", json={"prompt": "x", "capabilities": ALL}).json()
+    assert [a["type"] for a in r["actions"]] == ["rename", "run", "delete"]

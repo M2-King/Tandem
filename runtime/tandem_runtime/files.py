@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import time
 from pathlib import Path
 
 # Folders that are never part of the editable project.
@@ -141,3 +142,39 @@ class ProjectFiles:
         tmp.write_bytes(data)
         os.replace(tmp, path)
         return {"path": rel, "size": len(data)}
+
+    def _listable(self, rel: str) -> None:
+        """A path the file list shows: no hidden parts, nothing in folders it skips."""
+        parts = rel.replace("\\", "/").split("/")
+        if any(not p or p.startswith(".") or p in SKIP_DIRS for p in parts):
+            raise FileError(f"Tandem doesn't put project files at {rel} (hidden or skipped folders).")
+
+    def rename(self, rel: str, to: str) -> dict:
+        """Rename or move a project file (into a folder, made if needed); never over another file."""
+        source = self.resolve(rel)
+        if not source.is_file():
+            raise FileError(f"{rel} doesn't exist.")
+        self._listable(to)
+        target = self.resolve(to)
+        # (Only the case of the name changes: on Windows and macOS that is the same file.)
+        same = target.exists() and source.samefile(target)
+        if target.exists() and not same:
+            raise FileError(f"{to} already exists.")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(source, target)
+        return {"path": self.rel(target)}
+
+    def remove(self, rel: str) -> dict:
+        """Delete a project file: it is moved to .tandem/trash/<when>/, where it can be got back."""
+        source = self.resolve(rel)
+        if not source.is_file():
+            raise FileError(f"{rel} doesn't exist.")
+        inside = self.rel(source)
+        folder = self.root / ".tandem" / "trash" / time.strftime("%Y-%m-%d %H.%M.%S")
+        target, n = folder / inside, 2
+        while target.exists():
+            target = folder.with_name(f"{folder.name} ({n})") / inside
+            n += 1
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(source, target)
+        return {"path": rel, "kept": target.relative_to(self.root).as_posix()}

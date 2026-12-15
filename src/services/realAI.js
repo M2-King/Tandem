@@ -12,7 +12,9 @@ const lineText = (l) => (typeof l === 'string' ? l : l?.text ?? '');
 // the project's file list, and the owner's shared AI if there is one (used
 // when this device has no AI of its own). onShared: how much of it is used.
 // getNotebookCells(path): a notebook's cells now (for changes to its cells).
-export function createRealAssistant({ backend, getLastRun, getModelLabel, getShared, onShared, getNotebookCells }) {
+// getCapabilities(): what Tandem can do here for the assistant (aiActions.js):
+// it is told only those, and asks for nothing else.
+export function createRealAssistant({ backend, getLastRun, getModelLabel, getShared, onShared, getNotebookCells, getCapabilities }) {
   return async function sendRealAssistantRequest({ prompt, intent, context, files, activePath, history, earlierAttachments = [], signal, onStage }) {
     // The files the request is about: the open file, plus any file a context chip names.
     const paths = new Set([activePath, ...context.map((c) => c.path)].filter((p) => p && typeof files[p] === 'string'));
@@ -41,6 +43,7 @@ export function createRealAssistant({ backend, getLastRun, getModelLabel, getSha
         files: sent,
         active_path: activePath,
         history: history.slice(-12),
+        capabilities: getCapabilities?.() || ['install', 'run'],
         ...shared,
         last_run: run
           ? {
@@ -56,7 +59,7 @@ export function createRealAssistant({ backend, getLastRun, getModelLabel, getSha
     );
 
     if (result.shared) onShared?.(result.shared);
-    // What it asks Tandem to do (install packages, run a file or cells).
+    // What it asks Tandem to do (install, run, download, rename, delete, open, show, a command).
     const actions = Array.isArray(result.actions) ? result.actions : [];
     if (result.kind === 'proposal' && typeof files[result.path] !== 'string') {
       // Review works on files that exist; show a new file as code to create.

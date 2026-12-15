@@ -300,6 +300,12 @@ final class LocalServer {
         case ("POST", "/api/file"):
             let b = bodyJSON(r)
             return json(try store.write(b["path"] as? String ?? "", text: b["text"] as? String ?? "", baseHash: nil, create: true))
+        case ("POST", "/api/file/rename"):
+            let b = bodyJSON(r)
+            return json(try store.rename(b["path"] as? String ?? "", to: b["to"] as? String ?? ""))
+        case ("DELETE", "/api/file"):
+            // Kept in .tandem/trash, where it can be got back.
+            return json(try store.remove(r.query["path"] ?? ""))
         case ("POST", "/api/upload"):
             return json(try store.add(r.query["path"] ?? "", data: r.body))
         case ("GET", "/api/raw"):

@@ -83,6 +83,17 @@ In a notebook it changes cells instead: new code for the cells it names, and new
 them. The diff shows only those cells. **Accept** puts the code into them, leaving the other cells and
 all outputs as they are, and **Undo** puts the cells back.
 
+The assistant can also ask Tandem to act, shown as cards in its panel: install packages, run a file
+or notebook cells, **download** a copy of a file (under a new name if it likes), **rename or move** a
+file, **delete** one, **open** a file at a line, **show** a panel (Output, Variables, Terminal, the file
+list, …) and run a **terminal command** (desktop only; the iPad has no terminal). The mode in its panel
+says what waits for your click: *Ask first* (everything), *Auto: safe* (runs, downloads and opening
+go ahead) or *Auto: all*. **Deleting a file and terminal commands always wait for your click**, and a
+command is shown exactly before you run it. A deleted file is kept in the project's `.tandem/trash`
+folder. What happened goes back to the assistant, so it can take the next step. This works the same
+on Windows, Mac and iPad, and in shared projects; the shared AI needs the updated `cowork-ai`
+function deployed (`supabase/functions/cowork-ai/index.ts`).
+
 ### From source in a browser (macOS, Linux, Windows)
 
 Requires Python 3.11+ and Node.js 18+.

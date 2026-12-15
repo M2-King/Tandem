@@ -58,20 +58,7 @@ For a notebook (.ipynb), never write the file. Change its cells instead, one blo
 ...the complete new code of that cell...
 </tandem-cell>
 
-A new code cell: cell="new" after="3" (after cell 3; after="0" puts it first). Use as many cell blocks as the change needs, all in one notebook. As with a file block: no ``` fences inside, one or two sentences before the blocks, the changes as "- " lines after them. Tandem shows them as a change the developer reviews and applies to those cells.
-
-Acting in Tandem: you can ask Tandem to do things by putting these tags on their own lines at the end of your answer. Tandem carries them out (asking the developer first if they chose that) and sends you the results in the next message, so you can continue:
-
-<tandem-install packages="torch torchvision scikit-learn"/>
-  installs packages from PyPI into the project's environment (names as on PyPI; a version is allowed, like "numpy<2").
-<tandem-run path="main.py"/>
-  runs a Python file. For a notebook it runs its cells: all of them, or some with cells="2-5" (numbered from 1).
-
-Use these instead of telling the developer to type commands: never tell them to open a terminal in another app or to pip install by hand when an install tag does it. Check the Environment section: install only what is missing, and only into the project's environment. Installs come before a run; at most one run per answer. When results come back: if something failed, fix it (a file change, an install) and run again; if it worked, say so in a sentence and stop. Don't start long training or anything slow unless the developer asked for it. If installing isn't possible (the Environment section says why), say so and point to the Python environment button at the top left of Tandem.
-
-Tandem also has a Terminal (bottom panel, Terminal tab) where the developer can type commands themselves, in the project folder with the project's environment active.
-
-Never claim you ran code or installed anything yourself: Tandem does that and shows you the results."""
+A new code cell: cell="new" after="3" (after cell 3; after="0" puts it first). Use as many cell blocks as the change needs, all in one notebook. As with a file block: no ``` fences inside, one or two sentences before the blocks, the changes as "- " lines after them. Tandem shows them as a change the developer reviews and applies to those cells."""
 
 # A file block, also as models sometimes write it: 'single quotes', spaces,
 # or the whole block inside a ``` fence.
@@ -98,10 +85,103 @@ def _clean_block(content: str, path: str = "") -> str:
         if values == list(range(values[0], values[0] + len(values))) and values[0] <= 2:
             lines = [_NUMBERED.sub("", line, count=1) for line in lines]
     return "\n".join(lines)
-_INSTALL_TAG = re.compile(r'<tandem-install\s+packages="([^"\n]*)"\s*/?>(?:\s*</tandem-install>)?')
-_RUN_TAG = re.compile(r'<tandem-run\s+path="([^"\n]+)"(?:\s+cells="([^"\n]*)")?\s*/?>(?:\s*</tandem-run>)?')
 MAX_PACKAGES = 20
 MAX_NOTEBOOK_OUTPUT_CHARS = 1_500  # per cell
+
+
+# ---------------------------------------------------------------- acting in Tandem
+# What the assistant may ask Tandem to do: tags at the end of its answer. The
+# same as src/lib/aiActions.js says and reads (the iPad's and shared projects'
+# assistants). capabilities: what this device can do, from the app.
+
+CAPABILITIES = ("install", "run", "download", "rename", "delete", "open", "panel", "terminal")
+PANELS = ("output", "variables", "charts", "runs", "terminal", "files", "python", "sql")
+MAX_ACTIONS = 10
+MAX_COMMAND = 2000
+_ACTION_LINES = {
+    "install": '<tandem-install packages="torch scikit-learn"/>\n'
+               '  installs packages into the project\'s environment (names as on PyPI; a version is allowed, like "numpy<2").',
+    "run": '<tandem-run path="main.py"/>\n'
+           '  runs a Python file. For a notebook it runs its cells: all of them, or some with cells="2-5" (numbered from 1).',
+    "download": '<tandem-download path="results.csv" as="results-final.csv"/>\n'
+                '  saves a copy of a project file on the developer\'s device (they choose where); as="…" names the copy (optional).',
+    "rename": '<tandem-rename path="old.py" to="new.py"/>\n'
+              '  renames or moves a project file (to="data/new.csv" moves it into a folder). Code that uses the old name '
+              'isn\'t changed: change it with a file block.',
+    "delete": '<tandem-delete path="scratch.py"/>\n'
+              '  deletes a project file. It always waits for the developer\'s click.',
+    "open": '<tandem-open path="main.py" line="40"/>\n'
+            '  opens a file in the editor, at a line (optional), to show the developer something.',
+    "panel": '<tandem-panel name="terminal"/>\n'
+             '  shows a part of Tandem: output, variables, charts or runs (the results panel), terminal, files (the file '
+             'list), python or sql (the workspace).',
+    "terminal": '<tandem-terminal>\ngit status\n</tandem-terminal>\n'
+                '  runs a command in the project folder, with the project\'s environment active, and sends you its output. '
+                'It always waits for the developer\'s click. Nothing interactive (there is no input) and nothing that runs '
+                'for long; at most one per answer.',
+}
+_NO = {
+    "install": "install packages", "run": "run code", "download": "download files",
+    "rename": "rename or move files", "delete": "delete files", "open": "open files", "panel": "show panels",
+    "terminal": "run terminal commands",
+}
+_TAG = re.compile(r'<tandem-(install|run|download|rename|move|delete|open|panel)\b([^>]*?)/?>(?:\s*</tandem-\1>)?'
+                  r'|<tandem-terminal\b([^>]*?)(?:/>|>(.*?)</tandem-terminal>)', re.DOTALL)
+# Where tags don't count: code fences, file blocks and cell blocks.
+_QUOTED = re.compile(r"```.*?(?:```|\Z)|<tandem-file\b.*?</tandem-file>|<tandem-cell\b.*?</tandem-cell>", re.DOTALL)
+_ATTRIBUTE = re.compile(r'([a-zA-Z]+)\s*=\s*(?:"([^"\n]*)"|\'([^\'\n]*)\')')
+
+
+def capabilities_of(request: dict) -> list[str]:
+    """What the app says this device can do (an older app: installs and runs)."""
+    caps = request.get("capabilities")
+    if not isinstance(caps, list):
+        return ["install", "run"]
+    return [c for c in CAPABILITIES if c in caps]
+
+
+def actions_prompt(capabilities: list[str]) -> str:
+    if not capabilities:
+        return ""
+    rules = ("Use these instead of telling the developer to type commands or click through menus: never tell them to "
+             "open a terminal in another app or to pip install by hand when a tag does it. ")
+    if "install" in capabilities:
+        rules += ("Check the Environment section: install only what is missing, and only into the project's environment; "
+                  "installs come before a run. If installing isn't possible (the Environment section says why), say so "
+                  "and point to the Python environment button at the top left of Tandem. ")
+    rules += ("At most one run per answer. When results come back: if something failed, fix it and try again; if it "
+              "worked, say so in a sentence and stop. Don't start long training or anything slow unless the developer "
+              "asked for it. Never put these tags inside a code block, and never claim you did any of it yourself: "
+              "Tandem does it and shows you the results.")
+    return "\n".join([
+        "Acting in Tandem: you can ask Tandem to do things by putting these tags on their own lines at the end of your "
+        "answer. Tandem carries them out in order (asking the developer first if they chose that) and sends you the "
+        "results in the next message, so you can continue:",
+        "",
+        *(_ACTION_LINES[c] for c in capabilities),
+        "",
+        rules,
+    ])
+
+
+def system_prompt(request: dict) -> str:
+    acting = actions_prompt(capabilities_of(request))
+    return SYSTEM + ("\n\n" + acting if acting else "") + (
+        "\n\nTandem also has a Terminal (bottom panel, Terminal tab) where the developer can type commands themselves, "
+        "in the project folder with the project's environment active.")
+
+
+def safe_target(path: str | None) -> str | None:
+    """A project-relative path an action may write: not absolute, no "..", no hidden parts."""
+    p = str(path or "").strip().replace("\\", "/")
+    if p.startswith("./"):
+        p = p[2:]
+    if not p or p.startswith("/") or re.match(r"^[A-Za-z]:", p) or len(p) > 240:
+        return None
+    parts = p.split("/")
+    if any(not s or s in (".", "..") or s.startswith(".") or re.search(r'[\x00-\x1f<>:"|?*]', s) for s in parts):
+        return None
+    return "/".join(parts)
 
 
 class AssistError(Exception):
@@ -373,11 +453,11 @@ def _history(request: dict) -> list[dict]:
 
 # ---------------------------------------------------------------- providers
 
-def _ask_anthropic(cfg: dict, key: str, messages: list[dict], timeout: float) -> str:
+def _ask_anthropic(cfg: dict, key: str, messages: list[dict], timeout: float, system: str = SYSTEM) -> str:
     import anthropic
 
     client = anthropic.Anthropic(api_key=key, base_url=cfg["base_url"], timeout=timeout, max_retries=1)
-    params = {"model": cfg["model"], "max_tokens": MAX_TOKENS, "system": SYSTEM, "messages": messages}
+    params = {"model": cfg["model"], "max_tokens": MAX_TOKENS, "system": system, "messages": messages}
     try:
         if cfg["model"] in FALLBACK_MODELS and cfg["base_url"].rstrip("/") == PROVIDERS["anthropic"]["base_url"]:
             # If a safety classifier declines, Anthropic retries on a fallback model in the same call.
@@ -429,9 +509,9 @@ def _post_json(url: str, body: dict, headers: dict, timeout: float) -> dict:
         raise AssistError(f"{host} didn't answer with JSON.") from None
 
 
-def _ask_openai(cfg: dict, key: str | None, messages: list[dict], timeout: float) -> str:
+def _ask_openai(cfg: dict, key: str | None, messages: list[dict], timeout: float, system: str = SYSTEM) -> str:
     data = _post_json(cfg["base_url"].rstrip("/") + "/chat/completions",
-                      {"model": cfg["model"], "messages": [{"role": "system", "content": SYSTEM}, *messages]},
+                      {"model": cfg["model"], "messages": [{"role": "system", "content": system}, *messages]},
                       {"Authorization": f"Bearer {key}"} if key else {}, timeout)
     try:
         return data["choices"][0]["message"]["content"] or ""
@@ -439,10 +519,10 @@ def _ask_openai(cfg: dict, key: str | None, messages: list[dict], timeout: float
         raise AssistError("The server's answer had no message in it.") from None
 
 
-def _ask_ollama(cfg: dict, messages: list[dict], timeout: float) -> str:
+def _ask_ollama(cfg: dict, messages: list[dict], timeout: float, system: str = SYSTEM) -> str:
     data = _post_json(cfg["base_url"].rstrip("/") + "/api/chat",
                       {"model": cfg["model"], "stream": False,
-                       "messages": [{"role": "system", "content": SYSTEM}, *messages]}, {}, timeout)
+                       "messages": [{"role": "system", "content": system}, *messages]}, {}, timeout)
     try:
         return data["message"]["content"] or ""
     except (KeyError, TypeError):
@@ -486,6 +566,8 @@ def _ask_shared(shared: dict, request: dict, timeout: float) -> dict:
         "paths": list((request.get("files") or {}).keys())[:6],
         "last_run": request.get("last_run"),
         "history": [{"role": m.get("role"), "text": m.get("text")} for m in (request.get("history") or [])][-8:],
+        # What Tandem can do on this device (the function adds the tags for them to its instructions).
+        "capabilities": capabilities_of(request),
     }
     attached = _shared_attachments(request)
     if attached:
@@ -535,49 +617,121 @@ def _cells(spec: str | None) -> list[int] | None:
 
 
 def parse_actions(text: str, request: dict, files: ProjectFiles) -> tuple[str, list[dict], list[str]]:
-    """The install and run tags in an answer (outside a file block): (text without them, actions, problems)."""
-    block = _FILE_BLOCK.search(text)
-    outside = text if not block else text[:block.start()] + "\0BLOCK\0" + text[block.end():]
+    """The action tags in an answer (outside code, file blocks and cell blocks):
+    (text without them, actions, problems). Later actions see earlier renames
+    and deletes, and the file the answer's file block creates."""
+    can = set(capabilities_of(request))
+    held: list[str] = []
+
+    def hold(m: re.Match) -> str:
+        held.append(m.group(0))
+        return f"\0{len(held) - 1}\0"
+
+    outside = _QUOTED.sub(hold, text)
+    listed = request.get("file_list") if isinstance(request.get("file_list"), list) else None
+    added: set[str] = {m.group(1).strip() for m in _FILE_BLOCK.finditer(text)}
+    removed: set[str] = set()
+
+    def exists(path: str) -> bool:
+        if path in added:
+            return True
+        if path in removed:
+            return False
+        if listed is not None:
+            return path in listed
+        try:
+            return files.resolve(path).is_file()
+        except FileError:
+            return False
+
     actions: list[dict] = []
     problems: list[str] = []
-    listed = request.get("file_list") if isinstance(request.get("file_list"), list) else None
-
     packages: list[str] = []
-    for m in _INSTALL_TAG.finditer(outside):
-        for name in m.group(1).replace(",", " ").split():
-            if not PACKAGE_SPEC.match(name):
-                problems.append(f"“{name}” isn't a package name Tandem installs, so it was left out.")
-            elif name.lower() not in (p.lower() for p in packages):
-                packages.append(name)
+    runs = commands = 0
+    for m in _TAG.finditer(outside):
+        kind = "rename" if m.group(1) == "move" else (m.group(1) or "terminal")
+        attrs = {k.lower(): (v if v is not None else w).strip() for k, v, w in _ATTRIBUTE.findall(m.group(2) if m.group(1) else (m.group(3) or ""))}
+        if kind not in can:
+            note = f"Tandem can't {_NO[kind]} here{' (there is no terminal)' if kind == 'terminal' else ''}, so that was left out."
+            if note not in problems:
+                problems.append(note)
+            continue
+        if kind == "install":
+            for name in attrs.get("packages", "").replace(",", " ").split():
+                if not PACKAGE_SPEC.match(name):
+                    problems.append(f"“{name}” isn't a package name Tandem installs, so it was left out.")
+                elif name.lower() not in (p.lower() for p in packages):
+                    packages.append(name)
+            continue
+        if len(actions) >= MAX_ACTIONS:
+            problems.append(f"Only the first {MAX_ACTIONS} actions were kept.")
+            break
+        if kind == "terminal":
+            command = (m.group(4) if m.group(4) is not None else attrs.get("command", "")).strip()
+            if not command:
+                continue
+            if len(command) > MAX_COMMAND:
+                problems.append("A terminal command longer than 2000 characters was left out.")
+            elif commands:
+                problems.append("Only the first terminal command was kept (one per answer).")
+            else:
+                actions.append({"type": "terminal", "command": command})
+            commands += 1
+            continue
+        if kind == "panel":
+            name = attrs.get("name", "").lower()
+            if name not in PANELS or (name == "terminal" and "terminal" not in can):
+                problems.append(f"Tandem has no “{attrs.get('name', '')}” panel to show here.")
+            else:
+                actions.append({"type": "panel", "name": name})
+            continue
+        path = attrs.get("path", "").removeprefix("./")
+        if not path or not exists(path):
+            problems.append(f"The model asked to {kind} {path or 'a file'}, which isn't a file in this project.")
+            continue
+        if kind == "run":
+            if not path.endswith((".py", ".ipynb")):
+                problems.append(f"The model asked to run {path}; Tandem runs Python files and notebooks.")
+            elif runs:
+                problems.append("Only the first run was kept (one run at a time).")
+            else:
+                action = {"type": "run", "path": path}
+                cells = _cells(attrs.get("cells")) if path.endswith(".ipynb") else None
+                if cells:
+                    action["cells"] = cells
+                actions.append(action)
+            runs += 1
+        elif kind == "download":
+            name = safe_target(re.split(r"[\\/]", attrs.get("as", ""))[-1]) or path.split("/")[-1]
+            actions.append({"type": "download", "path": path, "as": name})
+        elif kind == "rename":
+            to = safe_target(attrs.get("to"))
+            if not to:
+                problems.append(f"“{attrs.get('to', '')}” isn't a name Tandem gives a project file (no hidden or outside "
+                                f"folders), so {path} wasn't renamed.")
+            elif to == path:
+                continue
+            elif exists(to):
+                problems.append(f"{to} already exists, so {path} wasn't renamed.")
+            else:
+                actions.append({"type": "rename", "path": path, "to": to})
+                removed.add(path)
+                added.discard(path)
+                added.add(to)
+                removed.discard(to)
+        elif kind == "delete":
+            actions.append({"type": "delete", "path": path})
+            removed.add(path)
+            added.discard(path)
+        elif kind == "open":
+            line = attrs.get("line", "")
+            actions.append({"type": "open", "path": path, "line": int(line)} if line.isdigit() and int(line) > 0
+                           else {"type": "open", "path": path})
     if packages:
-        actions.append({"type": "install", "packages": packages[:MAX_PACKAGES]})
+        actions.insert(0, {"type": "install", "packages": packages[:MAX_PACKAGES]})
 
-    runs = list(_RUN_TAG.finditer(outside))
-    if runs:
-        m = runs[0]
-        path = m.group(1).strip().removeprefix("./")
-        ok = path in listed if listed is not None else True
-        if ok and listed is None:
-            try:
-                ok = files.resolve(path).is_file()
-            except FileError:
-                ok = False
-        if not ok:
-            problems.append(f"The model asked to run {path}, which isn't a file in this project.")
-        elif not path.endswith((".py", ".ipynb")):
-            problems.append(f"The model asked to run {path}; Tandem runs Python files and notebooks.")
-        else:
-            action = {"type": "run", "path": path}
-            cells = _cells(m.group(2)) if path.endswith(".ipynb") else None
-            if cells:
-                action["cells"] = cells
-            actions.append(action)
-        if len(runs) > 1:
-            problems.append("Only the first run was kept (one run at a time).")
-
-    cleaned = _RUN_TAG.sub("", _INSTALL_TAG.sub("", outside))
-    if block:
-        cleaned = cleaned.replace("\0BLOCK\0", text[block.start():block.end()])
+    cleaned = _TAG.sub("", outside)
+    cleaned = re.sub(r"\0(\d+)\0", lambda m: held[int(m.group(1))], cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
     return cleaned, actions, problems
 
@@ -659,12 +813,13 @@ def assist(settings: AISettings, files: ProjectFiles, request: dict, timeout: fl
     messages = _history(request) + [turn]
     started = time.monotonic()
     cfg = {"model": provider["model"], "base_url": provider["base_url"]}
+    system = system_prompt(request)
     if name == "anthropic":
-        text = _ask_anthropic(cfg, settings.key("anthropic"), messages, timeout)
+        text = _ask_anthropic(cfg, settings.key("anthropic"), messages, timeout, system)
     elif name == "openai":
-        text = _ask_openai(cfg, settings.key("openai"), messages, timeout)
+        text = _ask_openai(cfg, settings.key("openai"), messages, timeout, system)
     else:
-        text = _ask_ollama(cfg, messages, timeout)
+        text = _ask_ollama(cfg, messages, timeout, system)
     result = parse_reply(text, request, files)
     result["model"] = provider["model"]
     result["provider"] = provider["label"]

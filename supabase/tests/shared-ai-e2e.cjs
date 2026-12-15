@@ -195,6 +195,10 @@ let pa, pb;
   const system = req?.body.messages[0];
   check(system?.role === 'system' && /inside Tandem/.test(system.content) && /for this project only/.test(system.content), '…with the server’s instructions and the topic rule');
   check(/statistics questions for our course/.test(system?.content || ''), '…and the owner’s “Also allow”');
+  // What Tandem can do on B's device (the desktop runtime): the server adds those tags, nothing else.
+  check(/<tandem-download /.test(system?.content || '') && /<tandem-rename /.test(system?.content || '') && /<tandem-terminal>/.test(system?.content || ''),
+    '…and what Tandem can do on B’s computer (download, rename, terminal: the server writes those instructions)');
+  check(!/<tandem-delete /.test(system?.content || ''), '…but not deleting files: only owners remove files in a shared project');
   check(!(await pb.content()).includes(KEY), 'the key never reaches the teammate’s page');
   await pb.screenshot({ path: `${out}/3-member-answer.png` });
 
@@ -229,6 +233,19 @@ let pa, pb;
   await pb.getByRole('dialog', { name: /AI settings/ }).waitFor({ timeout: 5000 });
   check(/own-model/.test(await badge(pb)), '“Use my own AI” goes back to own-model and opens AI settings');
   await pb.keyboard.press('Escape');
+
+  // B's own AI in the shared project can act too: a copy of main.py downloaded (after B's click).
+  nextReply = 'Here is a copy.\n<tandem-download path="main.py" as="main-copy.py"/>';
+  await ask(pb, 'can you download main.py into my downloads?');
+  const ownReq = seen.at(-1);
+  check(ownReq?.body.model === 'own-model' && /<tandem-download /.test(JSON.stringify(ownReq?.body.messages?.[0] || {})), 'B’s own AI in the shared project is told it can download files');
+  const dl = pb.locator('.ai-action', { hasText: 'Download main.py as main-copy.py' }).last();
+  await dl.locator('button', { hasText: 'Download' }).waitFor({ timeout: 15000 });
+  const [saved] = await Promise.all([pb.waitForEvent('download', { timeout: 20000 }), dl.locator('button', { hasText: 'Download' }).click()]);
+  const copy = require('node:fs').readFileSync(await saved.path(), 'utf8');
+  check(saved.suggestedFilename() === 'main-copy.py' && copy.includes('hello from the shared project') && copy.includes('# note from B'),
+    'Download (in the shared project): a copy of main.py as it is in the editor, named main-copy.py');
+  await pb.screenshot({ path: `${out}/6-member-download.png` });
   // B's own AI is removed again (the runtime is shared by the tests).
   await ownAI(pb, { provider: 'openai', activate: false });
   await pb.reload();
