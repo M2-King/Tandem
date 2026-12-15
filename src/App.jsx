@@ -75,6 +75,7 @@ import SignInPage from './cowork/SignInPage.jsx';
 import ShareDialog from './cowork/ShareDialog.jsx';
 import NewSharedProjectDialog from './cowork/NewSharedProjectDialog.jsx';
 import { installPinchZoom } from './lib/pinchZoom.js';
+import { fileBlob, fileName, saveBlob } from './lib/download.js';
 
 const DATA_FILE = 'data/housing.csv';
 
@@ -1092,6 +1093,12 @@ export default function App() {
   // screen and on a Magic Keyboard's trackpad) into text sizes, so the page
   // only keeps Ctrl + scrolling from scrolling the code.
   useEffect(() => installPinchZoom(IPAD_SHELL ? null : changeFontSize, { gestures: !IPAD_SHELL }), [changeFontSize]);
+  // iPad: the app says if a download couldn't be kept (WebView.swift, DownloadSaver).
+  useEffect(() => {
+    const onDownload = (e) => e.detail?.error && notify(`Couldn't download: ${e.detail.error}`);
+    window.addEventListener('tandem:download', onDownload);
+    return () => window.removeEventListener('tandem:download', onDownload);
+  }, [notify]);
   // The same keys from the page, for the desktop app and a keyboard on the
   // iPad: Ctrl/⌘+P opens a file by name, Ctrl+Tab and Ctrl+Shift+Tab go to
   // the next and previous tab, and Ctrl/⌘+1–9 to a tab by its place.
@@ -1339,14 +1346,25 @@ export default function App() {
       <SettingsButton onClick={() => setSettingsOpen(true)} />
     </>
   );
-  // Files in a shared project: everyone renames; owners remove.
+  // Every file downloads: what the editor holds for it (unsaved edits too), else
+  // its bytes from the project (images, databases). In a shared project,
+  // everyone renames too; owners remove.
+  const downloadFile = async (path) => {
+    try {
+      const raw = !inCowork && backend?.readRaw ? (p) => backend.readRaw(p) : null;
+      saveBlob(fileName(path), await fileBlob(path, { text: ws.files?.[path], readRaw: raw }));
+    } catch (e) {
+      notify(`Couldn't download ${path}: ${e.message}`);
+    }
+  };
   const fileActions = inCowork
     ? {
+        onDownload: downloadFile,
         canRemove: cowork.can(cowork.project, 'removeFiles'),
         onRename: (path) => setRenaming(path),
         onRemove: (path) => setRemoving(path),
       }
-    : null;
+    : { onDownload: downloadFile };
   const inertProps = (hidden) => (hidden ? { inert: '', 'aria-hidden': true } : {});
 
   return (

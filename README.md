@@ -60,7 +60,8 @@ Tandem for iPad is a separate build on the `ipad` branch; the Windows app is una
 inside the app (Pyodide: CPython 3.14 compiled to WebAssembly) with numpy, pandas, matplotlib and
 scikit-learn included, offline; other Pyodide packages download the first time they're imported. Run,
 typed input, Stop, tracebacks, charts, Step through, Debug and the AI assistant work as on Windows.
-Projects are folders in Files › On My iPad › Tandem; AI keys are in the iPad Keychain. iPadOS can't show
+Projects are folders in Files › On My iPad › Tandem; a file's **Download** (its ⋯ menu in the Files list)
+saves a copy wherever you choose. AI keys are in the iPad Keychain. iPadOS can't show
 the home-screen wallpaper behind an app, so the background is plain or a photo you choose.
 
 The `iPad app` workflow builds an unsigned `Tandem-iPad.ipa`; sign it with Sideloadly, AltStore or similar.
@@ -117,6 +118,9 @@ Python's own `bdb`, so nothing needs installing, and it never stops inside
 libraries.
 Metrics appear only if your program keeps them in a variable named `results`
 (`{model: {"MAE": .., "RMSE": .., "R2": ..}}` or a DataFrame). Notebooks are not connected yet. Progress is tracked in `docs/runtime-checklist.md`.
+
+Every file in the Files list has **Download** in its ⋯ menu (or right-click / two-finger click on it):
+a copy as the editor holds it, or the file's bytes for images and databases.
 
 ### Python in the editor
 

@@ -37,7 +37,10 @@ struct WebView: UIViewRepresentable {
             (() => {
               let m = document.querySelector('meta[name="viewport"]');
               if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head.appendChild(m); }
-              m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+              // viewport-fit=cover: iPadOS then reports the room the status bar takes (CSS
+              // env(safe-area-inset-top)), and the page keeps its top bar below it; without it
+              // the bar sat under the status bar, where taps go to iPadOS (ipadShell.js).
+              m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
             })();
             """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.ignoresViewportScaleLimits = false
@@ -74,6 +77,7 @@ struct WebView: UIViewRepresentable {
         var origin: String
         var onSSH: (String) -> Void
         var lastReload = 0
+        let downloads = DownloadSaver()
         init(origin: String, onSSH: @escaping (String) -> Void) {
             self.origin = origin
             self.onSSH = onSSH
@@ -100,12 +104,24 @@ struct WebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             guard let url = action.request.url else { return decisionHandler(.cancel) }
+            // A download from the page (a file's Download in the Files list): kept, then saved where the person chooses.
+            if action.shouldPerformDownload && (url.scheme == "blob" || url.absoluteString.hasPrefix(origin + "/")) {
+                return decisionHandler(.download)
+            }
             if url.absoluteString.hasPrefix(origin + "/") || url.absoluteString == origin || url.scheme == "blob" || url.scheme == "data" || url.scheme == "about" {
                 decisionHandler(.allow)
             } else {
                 if url.scheme == "http" || url.scheme == "https" { UIApplication.shared.open(url) }
                 decisionHandler(.cancel)
             }
+        }
+
+        func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+            download.delegate = downloads
+        }
+
+        func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+            download.delegate = downloads
         }
 
         // window.open → Safari.
@@ -123,6 +139,64 @@ struct WebView: UIViewRepresentable {
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             webView.reload()
         }
+    }
+}
+
+// A file downloaded from the page (Download in the Files list): kept in a
+// temporary folder, then the person picks where to save a copy (Save to Files:
+// On My iPad, iCloud Drive, …). The page hears how it went (tandem:download):
+// the name and size, or why not. In CI's self-test nothing is shown.
+final class DownloadSaver: NSObject, WKDownloadDelegate, UIDocumentPickerDelegate {
+    private var files: [ObjectIdentifier: URL] = [:] // download or picker → its file
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Downloads", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
+            return completionHandler(nil)
+        }
+        let name = (suggestedFilename as NSString).lastPathComponent
+        let file = folder.appendingPathComponent(["", ".", ".."].contains(name) ? "Download" : name)
+        files[ObjectIdentifier(download)] = file
+        completionHandler(file)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let file = files.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        let web = download.webView ?? TandemWebView.current
+        let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        tell(web, ["name": file.lastPathComponent, "size": size])
+        if ProcessInfo.processInfo.environment["TANDEM_SELFTEST"] == "1" { return remove(file) }
+        var top = web?.window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        guard let top else { return remove(file) }
+        let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+        picker.delegate = self
+        files[ObjectIdentifier(picker)] = file
+        top.present(picker, animated: true)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        if let file = files.removeValue(forKey: ObjectIdentifier(download)) { remove(file) }
+        tell(download.webView ?? TandemWebView.current, ["error": error.localizedDescription])
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { done(controller) }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done(controller) }
+
+    private func done(_ picker: UIDocumentPickerViewController) {
+        if let file = files.removeValue(forKey: ObjectIdentifier(picker)) { remove(file) }
+    }
+
+    private func remove(_ file: URL) {
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+    }
+
+    private func tell(_ web: WKWebView?, _ detail: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: detail), let json = String(data: data, encoding: .utf8) else { return }
+        web?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('tandem:download', { detail: \(json) }))")
     }
 }
 

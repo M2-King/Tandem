@@ -13,7 +13,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { FILES, PAD, touchpadChecks, IPAD_CONTEXT, asIpad } = require('./touchpadChecks.cjs');
+const { FILES, PAD, PNG, PNG_NAME, touchpadChecks, IPAD_CONTEXT, asIpad } = require('./touchpadChecks.cjs');
 
 const args = process.argv.slice(2);
 const IPAD = args.includes('--ipad');
@@ -28,6 +28,7 @@ const check = (ok, msg) => {
 (async () => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'tandem-touchpad-'));
   for (const [name, text] of Object.entries(FILES)) fs.writeFileSync(path.join(project, name), text);
+  fs.writeFileSync(path.join(project, PNG_NAME), PNG);
   // Enough files for the Files list to scroll.
   for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(project, `notes_${String(i).padStart(2, '0')}.txt`), `${i}\n`);
   const runtime = spawn(PY, ['-m', 'tandem_runtime', 'serve', project, '--port', '0', '--ui', path.join(ROOT, 'dist'), '--print-url'], {

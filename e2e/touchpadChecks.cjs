@@ -7,6 +7,8 @@
 // scrolling with Ctrl held; the iPad app recognises pinches itself and sends
 // the page the same command as ⌘+ / ⌘− (pinch: 'app').
 
+const fs = require('node:fs');
+
 const HELPER = 'def greet(name):\n    """Say hello to someone."""\n    return f"Hello {name}"\n';
 const PAD = [
   'from pad_helper import greet',
@@ -31,6 +33,10 @@ const NOTEBOOK = JSON.stringify({
   nbformat_minor: 5,
 });
 const FILES = { 'pad.py': PAD, 'pad_helper.py': HELPER, 'pad.ipynb': NOTEBOOK };
+// A file that isn't text (a 1×1 PNG): downloaded as its bytes. Put in the
+// project by the caller, as bytes.
+const PNG_NAME = 'pad_logo.png';
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 
 // mac: ⌘ is the modifier (Mac, iPad); pinch: 'page' | 'app'; definitions: hover
 // notes and ⌘-click (the Python engine is there); filesList: the Files list is
@@ -259,6 +265,20 @@ async function touchpadChecks(page, { check, mac, pinch = 'page', definitions = 
     check((await listTop()) > 50, `two-finger scroll moves the Files list (${await listTop()}px)`);
   }
 
+  // A file's menu (⋯, or a two-finger click on the file): Download saves a copy,
+  // as the editor holds it (text) or as its bytes (an image).
+  for (const [name, expected] of [['pad_helper.py', Buffer.from(FILES['pad_helper.py'])], [PNG_NAME, PNG]]) {
+    await page.getByRole('treeitem', { name, exact: true }).click({ button: 'right' });
+    const item = page.locator('.file-actions-menu [role="menuitem"]', { hasText: 'Download' });
+    if (!(await ok(item.waitFor({ timeout: 5000 })))) {
+      check(false, `a two-finger click on ${name} opens its menu`);
+      continue;
+    }
+    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), item.click()]);
+    const saved = fs.readFileSync(await download.path());
+    check(download.suggestedFilename() === name && saved.equals(expected), `Download from a file's menu saves ${name} (${saved.length} bytes)`);
+  }
+
   // Dragging a panel's edge resizes it.
   const resizer = page.locator('.resizer-vertical').first();
   const rb = await resizer.boundingBox();
@@ -322,4 +342,4 @@ const asIpad = (context) =>
     window.addEventListener('pointerdown', (e) => e.pointerType !== 'touch' && window.__pointerDownDetail.push(e.detail), true);
   });
 
-module.exports = { FILES, PAD, touchpadChecks, IPAD_CONTEXT, asIpad };
+module.exports = { FILES, PAD, PNG, PNG_NAME, touchpadChecks, IPAD_CONTEXT, asIpad };

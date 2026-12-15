@@ -553,6 +553,11 @@ function fakeAnthropic() {
   // finger scrolling, clicks (double, triple, Shift, ⌥, two-finger, ⌘), dragging,
   // and a pinch, which the app turns into ⌘+ / ⌘− (e2e/touchpadChecks.cjs).
   {
+    // A file that isn't text, as bytes (Download from its menu gives the same bytes back).
+    await page.evaluate(
+      ([token, name, bytes]) => fetch(`/api/raw?path=${encodeURIComponent(name)}`, { method: 'PUT', headers: { 'x-tandem-token': token }, body: new Uint8Array(bytes) }),
+      [token, trackpad.PNG_NAME, [...trackpad.PNG]]
+    );
     const context = await browser.newContext({ viewport: { width: 1180, height: 820 }, ...trackpad.IPAD_CONTEXT });
     await trackpad.asIpad(context);
     const pad = await context.newPage();
@@ -566,6 +571,16 @@ function fakeAnthropic() {
     await trackpad.touchpadChecks(pad, { check: (ok, message) => check(ok, `trackpad: ${message}`), mac: true, pinch: 'app', definitions: FULL,
       // (Kept with the simulator's screenshots when the iPad app's job runs this.)
       shot: (name) => pad.screenshot({ path: `ipad-simulator-trackpad-${name}.png` }) });
+    // A finger on the screen: Run takes a tap a little outside the drawn button
+    // (touch screens get a taller target; the top bar is below the status bar).
+    if (await pad.evaluate(() => matchMedia('(any-pointer: coarse)').matches)) {
+      await pad.getByRole('treeitem', { name: 'pad_helper.py', exact: true }).click();
+      const run = await pad.locator('.split-main').boundingBox();
+      await pad.touchscreen.tap(run.x + run.width / 2, run.y - 7);
+      const ran = await pad.locator('.run-control-active').waitFor({ timeout: 30000 }).then(() => true, () => false);
+      check(ran, 'finger: a tap just above the Run button runs the file');
+      await pad.getByRole('button', { name: 'Close' }).click({ timeout: 60000 }).catch(() => {});
+    } else console.log('(finger: this browser has no touch screen to tap with)');
     check(padErrors.length === 0, `trackpad: no page errors${padErrors.length ? `: ${padErrors.join(' | ')}` : ''}`);
     await context.close();
   }

@@ -385,6 +385,32 @@ p {
 .btn-stop svg {
   color: var(--error);
 }
+/* A finger needs more room than the drawn button. On touch screens (the iPad),
+   Run and Stop take taps over the top bar's whole height, and a notebook
+   cell's run button a little around it. They look the same. */
+@media (any-pointer: coarse) {
+  .split-main,
+  .split-toggle,
+  .run-simple,
+  .btn-stop,
+  .nb-run {
+    position: relative;
+  }
+  .split-main::after,
+  .split-toggle::after,
+  .run-simple::after,
+  .btn-stop::after {
+    content: '';
+    position: absolute;
+    inset: -10px 0;
+  }
+  .nb-run::after {
+    content: '';
+    position: absolute;
+    inset: -7px;
+    border-radius: 50%;
+  }
+}
 
 .workspace {
   position: relative;
@@ -5700,7 +5726,7 @@ html[data-shell='ipad'][data-windowed='true'] .toolbar {
   white-space: nowrap;
 }
 
-/* File actions (shared projects): a ⋯ button on each file row. */
+/* File actions: a ⋯ button on each file row (Download; in shared projects Rename and Remove too). */
 .file-item {
   position: relative;
 }

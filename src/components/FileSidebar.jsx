@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileCode2, FileSpreadsheet, FileText, Folder, FolderOpen, ChevronRight, ChevronLeft, ChevronsDownUp, Layers, Plus, Upload, NotebookText, FileDatabase, FileBraces, FileImage, Users, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
+import { FileCode2, FileSpreadsheet, FileText, Folder, FolderOpen, ChevronRight, ChevronLeft, ChevronsDownUp, Layers, Plus, Upload, NotebookText, FileDatabase, FileBraces, FileImage, Users, MoreHorizontal, Pencil, Trash2, Download } from 'lucide-react';
 import { MenuItem } from './Menu.jsx';
 import IconButton from './IconButton.jsx';
 import { typeOf } from '../lib/fileTypes.js';
@@ -50,15 +50,15 @@ function PeerDots({ peers }) {
   );
 }
 
-// Rename / Remove for one file. The menu floats above the page (the file
-// list scrolls, and would cut it off).
+// Download (every project), Rename / Remove (shared projects) for one file.
+// The menu floats above the page (the file list scrolls, and would cut it off).
 function FileActionsMenu({ path, anchor, actions, onClose }) {
   const ref = useRef(null);
   const rect = anchor.getBoundingClientRect();
   const width = 240;
   // Opens from the button towards the editor; kept on screen.
   const left = Math.max(8, Math.min(rect.left - 8, window.innerWidth - width - 8));
-  const below = rect.bottom + 6 + 110 < window.innerHeight;
+  const below = rect.bottom + 6 + (actions.onRename ? 160 : 60) < window.innerHeight;
   const style = below ? { top: rect.bottom + 6, left, width } : { bottom: window.innerHeight - rect.top + 6, left, width };
   const close = (returnFocus = true) => {
     onClose();
@@ -91,15 +91,20 @@ function FileActionsMenu({ path, anchor, actions, onClose }) {
   }, []);
   return createPortal(
     <div ref={ref} className="menu file-actions-menu" role="menu" aria-label={`Actions for ${path}`} style={style} tabIndex={-1}>
-      <MenuItem close={() => close(false)} icon={Pencil} label="Rename…" description="F2" onSelect={() => actions.onRename(path)} />
-      <MenuItem
-        close={() => close(false)}
-        icon={Trash2}
-        label="Remove…"
-        description={actions.canRemove ? 'Delete' : 'Only owners can remove files'}
-        disabled={!actions.canRemove}
-        onSelect={() => actions.onRemove(path)}
-      />
+      <MenuItem close={() => close(false)} icon={Download} label="Download" description="Save a copy" onSelect={() => actions.onDownload(path)} />
+      {actions.onRename && (
+        <>
+          <MenuItem close={() => close(false)} icon={Pencil} label="Rename…" description="F2" onSelect={() => actions.onRename(path)} />
+          <MenuItem
+            close={() => close(false)}
+            icon={Trash2}
+            label="Remove…"
+            description={actions.canRemove ? 'Delete' : 'Only owners can remove files'}
+            disabled={!actions.canRemove}
+            onSelect={() => actions.onRemove(path)}
+          />
+        </>
+      )}
     </div>,
     document.body
   );
@@ -108,6 +113,7 @@ function FileActionsMenu({ path, anchor, actions, onClose }) {
 function FileRow({ node, depth, active, onOpen, peers, actions }) {
   const Icon = iconFor(node.path);
   const [menuAnchor, setMenuAnchor] = useState(null);
+  const more = useRef(null);
   return (
     <li role="none" className={actions ? 'file-item has-actions' : undefined}>
       <button
@@ -119,6 +125,15 @@ function FileRow({ node, depth, active, onOpen, peers, actions }) {
         style={{ '--depth': depth }}
         data-path={node.path}
         onClick={() => onOpen(node.path)}
+        // Right-click, or a two-finger click on a trackpad: the same menu as ⋯.
+        onContextMenu={
+          actions
+            ? (e) => {
+                e.preventDefault();
+                if (more.current) setMenuAnchor(more.current);
+              }
+            : undefined
+        }
         // Dragged onto the assistant: added to the message.
         draggable
         onDragStart={(e) => {
@@ -134,12 +149,13 @@ function FileRow({ node, depth, active, onOpen, peers, actions }) {
       </button>
       {actions && (
         <button
+          ref={more}
           type="button"
           className={`icon-btn icon-btn-sm file-more ${menuAnchor ? 'is-open' : ''}`}
           aria-label={`More actions for ${node.name}`}
           aria-haspopup="menu"
           aria-expanded={!!menuAnchor}
-          data-tooltip="Rename or remove"
+          data-tooltip={actions.onRename ? 'Download, rename or remove' : 'Download'}
           onClick={(e) => setMenuAnchor(menuAnchor ? null : e.currentTarget)}
         >
           <MoreHorizontal size={14} aria-hidden="true" />
@@ -280,7 +296,7 @@ export default function FileSidebar({ paths, activePath, onOpen, projectName, ru
         onKeyDown={(e) => {
           // F2 renames and Delete removes the focused file (where allowed).
           const path = document.activeElement?.dataset?.path;
-          if (fileActions && path && e.key === 'F2') {
+          if (fileActions?.onRename && path && e.key === 'F2') {
             e.preventDefault();
             return fileActions.onRename(path);
           }
