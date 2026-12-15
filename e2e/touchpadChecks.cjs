@@ -168,12 +168,15 @@ async function touchpadChecks(page, { check, mac, pinch = 'page', definitions = 
   await raw();
   const valueAt = await word('value');
   await page.mouse.dblclick(valueAt.x, valueAt.y);
+  // (The highlight is drawn a moment later: slower in WebKit on a busy machine.)
+  await editor.locator('.selected-text').first().waitFor({ timeout: 2000 }).catch(() => {});
   await page.waitForTimeout(200);
   const wordSel = await editor.locator('.selected-text').first().boundingBox().catch(() => null);
   const counted = await raw();
   check(!!wordSel && Math.abs(wordSel.width - (valueAt.right - valueAt.left)) < 4, `a double click selects the word (${wordSel ? Math.round(wordSel.width) : 0}px for "value"${counted ? `; the browser's own count on pointerdown: ${counted}` : ''})`);
   await clear();
   await page.mouse.click(totalAt.x, totalAt.y, { clickCount: 3 }); // (three presses)
+  await editor.locator('.selected-text').first().waitFor({ timeout: 2000 }).catch(() => {});
   await page.waitForTimeout(200);
   // The line, and only it (its end of line too, so the highlight reaches the next line's start).
   const lineSel = await editor.evaluate((el, y) => {
