@@ -105,6 +105,9 @@ _ACTION_LINES = {
            '  runs a Python file. For a notebook it runs its cells: all of them, or some with cells="2-5" (numbered from 1).',
     "download": '<tandem-download path="results.csv" as="results-final.csv"/>\n'
                 '  saves a copy of a project file on the developer\'s device (they choose where); as="…" names the copy (optional).',
+    "zip": '<tandem-zip paths="main.py data" as="project.zip"/>\n'
+           '  saves several project files as one .zip on the developer\'s device: files and folders (a folder takes '
+           'everything in it; "." is the whole project); as="…" names the .zip (optional).',
     "rename": '<tandem-rename path="old.py" to="new.py"/>\n'
               '  renames or moves a project file (to="data/new.csv" moves it into a folder). Code that uses the old name '
               'isn\'t changed: change it with a file block.',
@@ -121,11 +124,11 @@ _ACTION_LINES = {
                 'for long; at most one per answer.',
 }
 _NO = {
-    "install": "install packages", "run": "run code", "download": "download files",
+    "install": "install packages", "run": "run code", "download": "download files", "zip": "download files",
     "rename": "rename or move files", "delete": "delete files", "open": "open files", "panel": "show panels",
     "terminal": "run terminal commands",
 }
-_TAG = re.compile(r'<tandem-(install|run|download|rename|move|delete|open|panel)\b([^>]*?)/?>(?:\s*</tandem-\1>)?'
+_TAG = re.compile(r'<tandem-(install|run|download|zip|rename|move|delete|open|panel)\b([^>]*?)/?>(?:\s*</tandem-\1>)?'
                   r'|<tandem-terminal\b([^>]*?)(?:/>|>(.*?)</tandem-terminal>)', re.DOTALL)
 # Where tags don't count: code fences, file blocks and cell blocks.
 _QUOTED = re.compile(r"```.*?(?:```|\Z)|<tandem-file\b.*?</tandem-file>|<tandem-cell\b.*?</tandem-cell>", re.DOTALL)
@@ -158,7 +161,7 @@ def actions_prompt(capabilities: list[str]) -> str:
         "answer. Tandem carries them out in order (asking the developer first if they chose that) and sends you the "
         "results in the next message, so you can continue:",
         "",
-        *(_ACTION_LINES[c] for c in capabilities),
+        *(line for c in capabilities for line in ([_ACTION_LINES["download"], _ACTION_LINES["zip"]] if c == "download" else [_ACTION_LINES[c]])),
         "",
         rules,
     ])
@@ -644,6 +647,17 @@ def parse_actions(text: str, request: dict, files: ProjectFiles) -> tuple[str, l
         except FileError:
             return False
 
+    def folder(path: str) -> bool:
+        # (A folder an earlier action of this answer makes counts: a rename into it.)
+        if any(f.startswith(path + "/") for f in added if f not in removed):
+            return True
+        if listed is not None:
+            return any(f.startswith(path + "/") for f in listed if f not in removed)
+        try:
+            return files.resolve(path).is_dir()
+        except FileError:
+            return False
+
     actions: list[dict] = []
     problems: list[str] = []
     packages: list[str] = []
@@ -651,7 +665,7 @@ def parse_actions(text: str, request: dict, files: ProjectFiles) -> tuple[str, l
     for m in _TAG.finditer(outside):
         kind = "rename" if m.group(1) == "move" else (m.group(1) or "terminal")
         attrs = {k.lower(): (v if v is not None else w).strip() for k, v, w in _ATTRIBUTE.findall(m.group(2) if m.group(1) else (m.group(3) or ""))}
-        if kind not in can:
+        if (kind if kind != "zip" else "download") not in can:
             note = f"Tandem can't {_NO[kind]} here{' (there is no terminal)' if kind == 'terminal' else ''}, so that was left out."
             if note not in problems:
                 problems.append(note)
@@ -677,6 +691,23 @@ def parse_actions(text: str, request: dict, files: ProjectFiles) -> tuple[str, l
             else:
                 actions.append({"type": "terminal", "command": command})
             commands += 1
+            continue
+        if kind == "zip":
+            paths: list[str] = []
+            for raw in attrs.get("paths", "").replace(",", " ").split():
+                p = "." if raw == "*" else (raw.removeprefix("./").rstrip("/") or ".")
+                if p != "." and not (exists(p) or folder(p)):
+                    problems.append(f"{p} isn't a file or folder in this project, so it isn't in the .zip.")
+                elif p not in paths:
+                    paths.append(p)
+            if not paths:
+                problems.append("The model asked for a .zip without any files in it.")
+                continue
+            name = safe_target(re.split(r"[\\/]", attrs.get("as", ""))[-1])
+            action = {"type": "zip", "paths": paths}
+            if name:
+                action["as"] = name if name.lower().endswith(".zip") else f"{name}.zip"
+            actions.append(action)
             continue
         if kind == "panel":
             name = attrs.get("name", "").lower()

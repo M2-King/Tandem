@@ -25,7 +25,7 @@ export const AI_MODES = {
 export const AI_MODE_ORDER = ['ask', 'safe', 'auto'];
 
 const ALWAYS_ASK = new Set(['delete', 'terminal']);
-const SAFE = new Set(['run', 'download', 'open', 'panel']);
+const SAFE = new Set(['run', 'download', 'zip', 'open', 'panel']);
 export const autoAllowed = (mode, action) => !ALWAYS_ASK.has(action.type) && (mode === 'auto' || (mode === 'safe' && SAFE.has(action.type)));
 
 const FINAL = new Set(['done', 'failed', 'skipped']);
@@ -114,6 +114,8 @@ export function useAssistantActions({ assistant, mode, accept, perform, send }) 
           const ended = await execute(messageId, now.id);
           if (ended) done.set(now.id, ended);
           if (ended?.stopped) break;
+          // Let the page catch up (a rename, a delete) before the next action looks at the files.
+          await new Promise((resolve) => setTimeout(resolve, 30));
         }
         const actions = (messageOf(messageId)?.actions || []).map((x) => done.get(x.id) || x);
         finish(messageId, actions);

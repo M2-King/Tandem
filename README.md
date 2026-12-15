@@ -84,7 +84,8 @@ them. The diff shows only those cells. **Accept** puts the code into them, leavi
 all outputs as they are, and **Undo** puts the cells back.
 
 The assistant can also ask Tandem to act, shown as cards in its panel: install packages, run a file
-or notebook cells, **download** a copy of a file (under a new name if it likes), **rename or move** a
+or notebook cells, **download** a copy of a file (under a new name if it likes) or several files and
+folders as one **.zip**, **rename or move** a
 file, **delete** one, **open** a file at a line, **show** a panel (Output, Variables, Terminal, the file
 list, …) and run a **terminal command** (desktop only; the iPad has no terminal). The mode in its panel
 says what waits for your click: *Ask first* (everything), *Auto: safe* (runs, downloads and opening
@@ -131,7 +132,9 @@ Metrics appear only if your program keeps them in a variable named `results`
 (`{model: {"MAE": .., "RMSE": .., "R2": ..}}` or a DataFrame). Notebooks are not connected yet. Progress is tracked in `docs/runtime-checklist.md`.
 
 Every file in the Files list has **Download** in its ⋯ menu (or right-click / two-finger click on it):
-a copy as the editor holds it, or the file's bytes for images and databases.
+a copy as the editor holds it, or the file's bytes for images and databases. Several files go into one
+**.zip**: ⌘/Ctrl-click or Shift-click files in the list and press **Zip**, or use the .zip button at the
+top of the Files list (tick files; a folder takes everything in it) or **Download as .zip…** in a file's menu.
 
 ### Python in the editor
 

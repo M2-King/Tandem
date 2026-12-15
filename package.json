@@ -15,7 +15,7 @@
     "test:packages": "node --test src/runtime/ipad/packages.test.mjs src/runtime/ipad/ai.test.mjs",
     "test:assistant": "node --test src/lib/notebookChange.test.mjs src/lib/aiActions.test.mjs",
     "test:touchpad": "node --test src/lib/pinchZoom.test.mjs src/lib/pointerClicks.test.mjs",
-    "test:download": "node --test src/lib/download.test.mjs"
+    "test:download": "node --test src/lib/download.test.mjs src/lib/zip.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.134.0",

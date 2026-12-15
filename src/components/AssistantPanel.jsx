@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, Square, X, Check, Loader2, Code2, BarChart3, AlertCircle, ArrowDown, RotateCcw, Sparkles, ChevronRight, MessageSquareText, Wrench, Lightbulb, FileCode2, Table2, History, Users, Package, Play, ShieldCheck, Zap, Hand, CornerDownRight, Paperclip, FileText, FileImage, Download, FilePen, Trash2, FileSearch, PanelBottom, SquareTerminal } from 'lucide-react';
+import { ArrowUp, Square, X, Check, Loader2, Code2, BarChart3, AlertCircle, ArrowDown, RotateCcw, Sparkles, ChevronRight, MessageSquareText, Wrench, Lightbulb, FileCode2, Table2, History, Users, Package, Play, ShieldCheck, Zap, Hand, CornerDownRight, Paperclip, FileText, FileImage, Download, FilePen, Trash2, FileSearch, PanelBottom, SquareTerminal, FileArchive } from 'lucide-react';
 import Menu, { MenuItem } from './Menu.jsx';
 import { AI_MODES, AI_MODE_ORDER, autoAllowed } from '../state/useAssistantActions.js';
 import TandemMark from './TandemMark.jsx';
@@ -108,6 +108,7 @@ const ACTION_KINDS = {
   install: { icon: Package, verb: 'Install', running: 'Installing into the project’s environment…', done: 'Installed.' },
   run: { icon: Play, verb: 'Run', running: 'Running…', done: 'Finished.' },
   download: { icon: Download, verb: 'Download', running: 'Preparing the copy…', done: 'Handed over to save.' },
+  zip: { icon: FileArchive, verb: 'Download .zip', running: 'Making the .zip…', done: 'Handed over to save.' },
   rename: { icon: FilePen, verb: 'Rename', running: 'Renaming…', done: 'Renamed.' },
   delete: { icon: Trash2, verb: 'Delete', running: 'Deleting…', done: 'Deleted.' },
   open: { icon: FileSearch, verb: 'Open', running: 'Opening…', done: 'Opened.' },
@@ -125,6 +126,8 @@ const actionTitle = (a) => {
       return `Run ${name(a.path)}${a.cells ? ` · cell${a.cells.length > 1 ? 's' : ''} ${cellRange(a.cells)}` : ''}`;
     case 'download':
       return `Download ${name(a.path)}${a.as && a.as !== name(a.path) ? ` as ${a.as}` : ''}`;
+    case 'zip':
+      return `Download ${a.paths.map((p) => (p === '.' ? 'the whole project' : p)).join(', ')} as ${a.as || 'a .zip'}`;
     case 'rename':
       return name(a.path) === name(a.to) ? `Move ${a.path} to ${a.to.split('/').slice(0, -1).join('/') || 'the top folder'}` : `Rename ${a.path} to ${a.to}`;
     case 'delete':

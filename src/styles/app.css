@@ -7621,3 +7621,92 @@ textarea.nbw-input {
   cursor: default;
   color: var(--text-muted);
 }
+
+/* Download as .zip: files to tick, folders tick what is in them. */
+.dialog-zip {
+  width: 440px;
+}
+.zip-list {
+  max-height: min(48vh, 420px);
+  overflow: auto;
+  margin: 4px 0;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+.zip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  padding: 2px 8px;
+  border-radius: calc(var(--radius) - 2px);
+  cursor: pointer;
+}
+.zip-row:hover {
+  background: var(--bg-hover);
+}
+.zip-row input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent-fill);
+}
+.zip-all {
+  position: sticky;
+  top: -4px; /* over the list's own padding */
+  z-index: 1;
+  font-weight: var(--fw-medium);
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  margin-bottom: 2px;
+  background: var(--surface-1-solid);
+}
+.zip-child {
+  padding-left: 32px;
+}
+.zip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.zip-count {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+.zip-file-name {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+/* Files picked in the Files list (⌘/Ctrl-click, Shift-click). */
+.file-row.is-picked {
+  background: var(--accent-soft, rgba(99, 140, 255, 0.18));
+  box-shadow: inset 2px 0 0 var(--accent-fill);
+}
+.file-picked-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 8px 6px;
+  padding: 4px 4px 4px 10px;
+  border-radius: var(--radius);
+  background: var(--bg-hover);
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+.file-picked-bar > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-picked-bar .btn {
+  flex: none;
+  margin-left: auto;
+}
+.file-picked-bar .icon-btn {
+  flex: none;
+}

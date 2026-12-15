@@ -76,6 +76,8 @@ import ShareDialog from './cowork/ShareDialog.jsx';
 import NewSharedProjectDialog from './cowork/NewSharedProjectDialog.jsx';
 import { installPinchZoom } from './lib/pinchZoom.js';
 import { fileBlob, fileName, saveBlob } from './lib/download.js';
+import { filesIn, makeZip, zipName } from './lib/zip.js';
+import ZipDialog from './components/ZipDialog.jsx';
 
 const DATA_FILE = 'data/housing.csv';
 
@@ -228,6 +230,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [renaming, setRenaming] = useState(null); // file path
   const [removing, setRemoving] = useState(null); // file path
+  const [zipChoice, setZipChoice] = useState(null); // files picked for a .zip (the dialog is open)
   const notebookKey = (path) => (inCowork ? `cowork:${cowork.project.id}/${path}` : path);
 
   // Opening a shared project fades its workspace in.
@@ -742,6 +745,17 @@ export default function App() {
       case 'download':
         await saveFileCopy(action.path, action.as);
         return { ok: true, summary: `a copy was handed to the device to save as ${action.as} (the developer chooses where).` };
+      case 'zip': {
+        const all = ws.fileOrder || [];
+        const chosen = action.paths.includes('.') ? all : filesIn(action.paths, all);
+        if (!chosen.length) return { ok: false, summary: 'didn’t make the .zip: none of those are files in the project.' };
+        const made = await saveZip(chosen, action.as || projectName);
+        const listed = `${chosen.slice(0, 8).join(', ')}${chosen.length > 8 ? `, and ${chosen.length - 8} more` : ''}`;
+        return {
+          ok: true,
+          summary: `a .zip of ${made.count} file${made.count === 1 ? '' : 's'} (${listed}) was handed to the device to save as ${made.name}${made.skipped.length ? `; left out: ${made.skipped.join(', ')}` : ''}.`,
+        };
+      }
       case 'rename': {
         if (!ws.renameFile) return { ok: false, summary: 'didn’t rename: files can’t be renamed here.' };
         if (busy) return { ok: false, summary: 'didn’t rename: that file is running. Stop it first.' };
@@ -1441,6 +1455,33 @@ export default function App() {
     const raw = !inCowork && backend?.readRaw ? (p) => backend.readRaw(p) : null;
     saveBlob(name, await fileBlob(path, { text: ws.files?.[path], readRaw: raw }));
   };
+  // Several files as one .zip: as the editor holds them, or their bytes.
+  const MAX_ZIP_BYTES = 300 * 1024 * 1024;
+  const saveZip = async (paths, name) => {
+    const raw = !inCowork && backend?.readRaw;
+    const entries = [];
+    const skipped = [];
+    let total = 0;
+    for (const path of paths) {
+      let data = ws.files?.[path];
+      if (typeof data !== 'string') {
+        const bytes = raw ? await backend.readRaw(path) : null;
+        if (!bytes) {
+          skipped.push(path);
+          continue;
+        }
+        data = new Uint8Array(bytes);
+      }
+      total += typeof data === 'string' ? data.length : data.byteLength;
+      if (total > MAX_ZIP_BYTES) throw new Error('That is more than 300 MB: choose fewer files.');
+      entries.push({ name: path, data });
+    }
+    if (!entries.length) throw new Error('None of those files could be read.');
+    const zipped = zipName(name, projectName);
+    saveBlob(zipped, await makeZip(entries));
+    if (skipped.length) notify(`Left out of ${zipped}: ${skipped.join(', ')} (couldn’t be read).`);
+    return { name: zipped, count: entries.length, skipped };
+  };
   const downloadFile = async (path) => {
     try {
       await saveFileCopy(path);
@@ -1661,6 +1702,7 @@ export default function App() {
             onAddFiles={inCowork ? ws.uploadFiles : IS_LOCAL ? handleAddFiles : null}
             addFilesLabel={inCowork ? 'Upload files…' : null}
             fileActions={fileActions}
+            onZip={(picked) => setZipChoice(picked)}
             presence={filePresence}
             projectNav={{ label: 'Shared projects', back: inCowork, onClick: () => cowork.go('home') }}
             footerMeta={inCowork ? `${cowork.project.members.length} people` : null}
@@ -2097,6 +2139,10 @@ export default function App() {
             </button>
           </div>
         </Dialog>
+      )}
+
+      {zipChoice && (
+        <ZipDialog paths={ws.fileOrder} initial={zipChoice} projectName={projectName} onDownload={saveZip} onClose={() => setZipChoice(null)} />
       )}
 
       {confirmReset && (

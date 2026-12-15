@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileCode2, FileSpreadsheet, FileText, Folder, FolderOpen, ChevronRight, ChevronLeft, ChevronsDownUp, Layers, Plus, Upload, NotebookText, FileDatabase, FileBraces, FileImage, Users, MoreHorizontal, Pencil, Trash2, Download } from 'lucide-react';
+import { FileCode2, FileSpreadsheet, FileText, Folder, FolderOpen, ChevronRight, ChevronLeft, ChevronsDownUp, Layers, Plus, Upload, NotebookText, FileDatabase, FileBraces, FileImage, Users, MoreHorizontal, Pencil, Trash2, Download, FileArchive, X } from 'lucide-react';
 import { MenuItem } from './Menu.jsx';
 import IconButton from './IconButton.jsx';
 import { typeOf } from '../lib/fileTypes.js';
@@ -58,8 +58,13 @@ function FileActionsMenu({ path, anchor, actions, onClose }) {
   const width = 240;
   // Opens from the button towards the editor; kept on screen.
   const left = Math.max(8, Math.min(rect.left - 8, window.innerWidth - width - 8));
-  const below = rect.bottom + 6 + (actions.onRename ? 160 : 60) < window.innerHeight;
-  const style = below ? { top: rect.bottom + 6, left, width } : { bottom: window.innerHeight - rect.top + 6, left, width };
+  // Below the button if it fits there (measured once drawn), else above it.
+  const [height, setHeight] = useState(null);
+  useLayoutEffect(() => setHeight(ref.current?.offsetHeight ?? 0), []);
+  // (Always a top: .menu's own top would otherwise put it off the screen.)
+  const below = height === null || rect.bottom + 6 + height + 8 <= window.innerHeight || rect.top - 6 - height < 8;
+  const top = below ? Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - (height || 0) - 8)) : rect.top - 6 - height;
+  const style = { left, width, top, bottom: 'auto', ...(height === null ? { visibility: 'hidden' } : {}) };
   const close = (returnFocus = true) => {
     onClose();
     if (returnFocus) anchor.focus();
@@ -92,6 +97,9 @@ function FileActionsMenu({ path, anchor, actions, onClose }) {
   return createPortal(
     <div ref={ref} className="menu file-actions-menu" role="menu" aria-label={`Actions for ${path}`} style={style} tabIndex={-1}>
       <MenuItem close={() => close(false)} icon={Download} label="Download" description="Save a copy" onSelect={() => actions.onDownload(path)} />
+      {actions.onZip && (
+        <MenuItem close={() => close(false)} icon={FileArchive} label="Download as .zip…" description="With other files" onSelect={() => actions.onZip(path)} />
+      )}
       {actions.onRename && (
         <>
           <MenuItem close={() => close(false)} icon={Pencil} label="Rename…" description="F2" onSelect={() => actions.onRename(path)} />
@@ -110,7 +118,7 @@ function FileActionsMenu({ path, anchor, actions, onClose }) {
   );
 }
 
-function FileRow({ node, depth, active, onOpen, peers, actions }) {
+function FileRow({ node, depth, active, onOpen, peers, actions, picked = false, onPick }) {
   const Icon = iconFor(node.path);
   const [menuAnchor, setMenuAnchor] = useState(null);
   const more = useRef(null);
@@ -121,10 +129,14 @@ function FileRow({ node, depth, active, onOpen, peers, actions }) {
         role="treeitem"
         aria-selected={active}
         aria-level={depth + 1}
-        className={`file-row ${active ? 'is-active' : ''}`}
+        className={`file-row ${active ? 'is-active' : ''} ${picked ? 'is-picked' : ''}`}
         style={{ '--depth': depth }}
         data-path={node.path}
-        onClick={() => onOpen(node.path)}
+        data-picked={picked || undefined}
+        // ⌘/Ctrl-click picks a file (or unpicks it), Shift-click the files
+        // between: for a .zip of several. A plain click opens it.
+        onMouseDown={(e) => onPick && e.shiftKey && e.preventDefault()}
+        onClick={(e) => (onPick && (e.metaKey || e.ctrlKey || e.shiftKey) ? onPick(node.path, e) : onOpen(node.path))}
         // Right-click, or a two-finger click on a trackpad: the same menu as ⋯.
         onContextMenu={
           actions
@@ -210,10 +222,14 @@ function handleTreeKeys(e, setCollapsed) {
 // Files dragged in from outside (Finder, Explorer, the iPad Files app).
 const carriesFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
 
-export default function FileSidebar({ paths, activePath, onOpen, projectName, runCount, onNewFile, onAddFiles, presence = {}, projectNav, footerMeta, fileActions, addFilesLabel }) {
+export default function FileSidebar({ paths, activePath, onOpen, projectName, runCount, onNewFile, onAddFiles, presence = {}, projectNav, footerMeta, fileActions, addFilesLabel, onZip }) {
   const [collapsed, setCollapsed] = useState({});
   const [dropping, setDropping] = useState(false);
   const picker = useRef(null);
+  // Files picked for a .zip (⌘/Ctrl-click, Shift-click), in the list's order.
+  const [pickedRaw, setPicked] = useState([]);
+  const picked = pickedRaw.filter((p) => paths.includes(p));
+  const anchor = useRef(null);
   const dropProps = onAddFiles
     ? {
         onDragOver: (e) => {
@@ -236,6 +252,21 @@ export default function FileSidebar({ paths, activePath, onOpen, projectName, ru
   const tree = buildTree(paths);
   const folders = tree.filter((n) => n.type === 'folder');
   const anyOpen = folders.some((f) => !collapsed[f.name]);
+  const shown = tree.flatMap((n) => (n.type === 'file' ? [n.path] : collapsed[n.name] ? [] : n.children.map((c) => c.path)));
+  const pick = onZip
+    ? (path, e) => {
+        const from = anchor.current ? shown.indexOf(anchor.current) : -1;
+        const to = shown.indexOf(path);
+        if (e.shiftKey && from >= 0 && to >= 0) {
+          const range = shown.slice(Math.min(from, to), Math.max(from, to) + 1);
+          setPicked((p) => [...new Set([...p, ...range])]);
+          return;
+        }
+        setPicked((p) => (p.includes(path) ? p.filter((x) => x !== path) : [...p, path]));
+        anchor.current = path;
+      }
+    : null;
+  const rowActions = fileActions && { ...fileActions, onZip: onZip ? (path) => onZip(picked.includes(path) ? picked : [path]) : null };
 
   return (
     <nav className={`sidebar-inner ${dropping ? 'is-drop-target' : ''}`} aria-label="Project files" {...dropProps}>
@@ -257,12 +288,20 @@ export default function FileSidebar({ paths, activePath, onOpen, projectName, ru
             onClick={() => setCollapsed(Object.fromEntries(folders.map((f) => [f.name, anyOpen])))}
           />
         )}
+        {onZip && (
+          <IconButton
+            icon={FileArchive}
+            label="Download as .zip…"
+            className={`icon-btn-sm ${folders.length > 0 ? '' : 'push-right'}`}
+            onClick={() => onZip(picked)}
+          />
+        )}
         {onAddFiles && (
           <>
             <IconButton
               icon={Upload}
               label={addFilesLabel || 'Add files…'}
-              className={`icon-btn-sm ${folders.length > 0 ? '' : 'push-right'}`}
+              className={`icon-btn-sm ${folders.length > 0 || onZip ? '' : 'push-right'}`}
               onClick={() => picker.current?.click()}
             />
             <input
@@ -283,19 +322,38 @@ export default function FileSidebar({ paths, activePath, onOpen, projectName, ru
           <IconButton
             icon={Plus}
             label="New file"
-            className={`icon-btn-sm ${folders.length > 0 || onAddFiles ? '' : 'push-right'}`}
+            className={`icon-btn-sm ${folders.length > 0 || onAddFiles || onZip ? '' : 'push-right'}`}
             onClick={onNewFile}
           />
         )}
       </div>
       {dropping && <div className="drop-hint" aria-hidden="true">Drop to add to {projectName}</div>}
+      {onZip && picked.length > 0 && (
+        <div className="file-picked-bar" role="status">
+          <span>{picked.length} selected</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => onZip(picked)}
+            aria-label="Download the selected files as .zip"
+            data-tooltip="Download as .zip"
+          >
+            <FileArchive size={13} aria-hidden="true" /> Zip
+          </button>
+          <IconButton icon={X} label="Clear the selection" className="icon-btn-sm" onClick={() => setPicked([])} />
+        </div>
+      )}
       <ul
         className="file-tree"
         role="tree"
         aria-label="Files"
         onKeyDown={(e) => {
-          // F2 renames and Delete removes the focused file (where allowed).
+          // F2 renames and Delete removes the focused file (where allowed); Escape lets go of picked files.
           const path = document.activeElement?.dataset?.path;
+          if (e.key === 'Escape' && picked.length) {
+            e.preventDefault();
+            return setPicked([]);
+          }
           if (fileActions?.onRename && path && e.key === 'F2') {
             e.preventDefault();
             return fileActions.onRename(path);
@@ -309,7 +367,7 @@ export default function FileSidebar({ paths, activePath, onOpen, projectName, ru
       >
         {tree.map((node) =>
           node.type === 'file' ? (
-            <FileRow key={node.path} node={node} depth={0} active={node.path === activePath} onOpen={onOpen} peers={presence[node.path]} actions={fileActions} />
+            <FileRow key={node.path} node={node} depth={0} active={node.path === activePath} onOpen={onOpen} peers={presence[node.path]} actions={rowActions} picked={picked.includes(node.path)} onPick={pick} />
           ) : (
             <li key={node.name} role="none">
               <button
@@ -335,7 +393,7 @@ export default function FileSidebar({ paths, activePath, onOpen, projectName, ru
               {!collapsed[node.name] && (
                 <ul role="group" className="file-group">
                   {node.children.map((child) => (
-                    <FileRow key={child.path} node={child} depth={1} active={child.path === activePath} onOpen={onOpen} peers={presence[child.path]} actions={fileActions} />
+                    <FileRow key={child.path} node={child} depth={1} active={child.path === activePath} onOpen={onOpen} peers={presence[child.path]} actions={rowActions} picked={picked.includes(child.path)} onPick={pick} />
                   ))}
                 </ul>
               )}

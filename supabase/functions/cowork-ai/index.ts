@@ -89,6 +89,8 @@ const LINES = {
   runs a Python file. For a notebook it runs its cells: all of them, or some with cells="2-5" (numbered from 1).`,
   download: `<tandem-download path="results.csv" as="results-final.csv"/>
   saves a copy of a project file on the developer's device (they choose where); as="…" names the copy (optional).`,
+  zip: `<tandem-zip paths="main.py data" as="project.zip"/>
+  saves several project files as one .zip on the developer's device: files and folders (a folder takes everything in it; "." is the whole project); as="…" names the .zip (optional).`,
   rename: `<tandem-rename path="old.py" to="new.py"/>
   renames or moves a project file (to="data/new.csv" moves it into a folder). Code that uses the old name isn't changed: change it with a file block.`,
   delete: `<tandem-delete path="scratch.py"/>
@@ -110,7 +112,7 @@ function actionsPrompt(capabilities) {
   return [
     'Acting in Tandem: you can ask Tandem to do things by putting these tags on their own lines at the end of your answer. Tandem carries them out in order (asking the developer first if they chose that) and sends you the results in the next message, so you can continue:',
     '',
-    ...can.map((c) => LINES[c]),
+    ...can.flatMap((c) => (c === 'download' ? [LINES.download, LINES.zip] : [LINES[c]])),
     '',
     'Use these instead of telling the developer to type commands or click through menus. ' +
       (can.includes('install') ? 'Install only what is missing, and only into the project’s environment; installs come before a run. ' : '') +

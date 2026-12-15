@@ -63,7 +63,7 @@ jobs:
         run: npm run -s test:assistant
       - name: Pinch to change the text size
         run: npm run -s test:touchpad
-      - name: Downloading a file
+      - name: Downloading a file, and several as a .zip
         run: npm run -s test:download
 
       - name: Browsers

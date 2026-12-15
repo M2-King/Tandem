@@ -86,6 +86,17 @@ test('one run and one terminal command per answer; odd packages left out', () =>
   assert.equal(r.problems.length, 3);
 });
 
+test('a .zip of files and folders, with the download ability', () => {
+  const files = ['main.py', 'data/a.csv', 'data/raw/b.csv', 'notes.ipynb'];
+  const r = parseActions('Zipped.\n<tandem-zip paths="main.py data/ nope" as="../bundle"/>\n<tandem-zip paths="*"/>', { files, capabilities: ALL });
+  assert.deepEqual(r.actions, [{ type: 'zip', paths: ['main.py', 'data'], as: 'bundle.zip' }, { type: 'zip', paths: ['.'] }]);
+  assert.equal(r.problems.length, 1);
+  assert.match(r.problems[0], /nope isn’t a file or folder/);
+  assert.match(actionsPrompt(['download']), /<tandem-zip /);
+  assert.doesNotMatch(actionsPrompt(['run']), /<tandem-zip /);
+  assert.deepEqual(parseActions('<tandem-zip paths="main.py"/>', { files, capabilities: ['run'] }).actions, []);
+});
+
 test('cell numbers', () => {
   assert.deepEqual(cellNumbers('1, 4, 7-8'), [1, 4, 7, 8]);
   assert.equal(cellNumbers('x'), null);

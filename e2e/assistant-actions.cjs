@@ -23,6 +23,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { readZip } = require('./touchpadChecks.cjs');
 
 const [PY, OUT = os.tmpdir()] = process.argv.slice(2);
 const ROOT = path.resolve(__dirname, '..');
@@ -43,6 +44,7 @@ function reply(messages) {
       'Tidying up.',
       '<tandem-rename path="old_notes.txt" to="notes/notes.txt"/>',
       '<tandem-download path="notes/notes.txt" as="notes-copy.txt"/>',
+      '<tandem-zip paths="main.py notes" as="bundle"/>',
       '<tandem-open path="main.py" line="2"/>',
       '<tandem-panel name="variables"/>',
       '<tandem-delete path="scratch.py"/>',
@@ -178,6 +180,7 @@ const model = http.createServer((req, res) => {
 
   // ---- Files and the terminal (still Auto for everything).
   const downloaded = page.waitForEvent('download', { timeout: 60000 });
+  const zipped = page.waitForEvent('download', { timeout: 60000, predicate: (d) => d.suggestedFilename() === 'bundle.zip' });
   await ask('tidy up the files');
   const system = () => JSON.stringify(seen.at(-1).messages[0]);
   await card('Delete scratch.py').locator('button', { hasText: 'Delete' }).waitFor({ timeout: 60000 });
@@ -186,6 +189,9 @@ const model = http.createServer((req, res) => {
   check((await page.locator('.file-row', { hasText: 'notes.txt' }).count()) >= 1, 'the file list shows it where it is now');
   const file = await downloaded;
   check(file.suggestedFilename() === 'notes-copy.txt' && fs.readFileSync(await file.path(), 'utf8') === 'remember the milk\n', 'it downloaded a copy, named as asked');
+  const bundle = readZip(fs.readFileSync(await (await zipped).path()));
+  check(Object.keys(bundle).join(',') === 'main.py,notes/notes.txt' && bundle['notes/notes.txt'].toString() === 'remember the milk\n',
+    `it downloaded main.py and the notes folder as bundle.zip (${Object.keys(bundle).join(', ')})`);
   check((await page.locator('.tab.is-active').innerText()).includes('main.py'), 'it opened main.py');
   check((await page.getByRole('tab', { name: 'Variables' }).getAttribute('aria-selected')) === 'true', 'it showed the Variables panel');
   check((await state('Delete scratch.py')) === 'Waiting for you (always asks).' && fs.existsSync(path.join(project, 'scratch.py')),
@@ -206,7 +212,7 @@ const model = http.createServer((req, res) => {
   const log = await card('Run a command').locator('.ai-action-log').innerText();
   check(log.includes('TERM-42') && log.includes(`PREFIX=${path.join(project, '.venv')}`), 'the command ran in the project, with its .venv active; its output shows');
   const tidy = seen.at(-1).messages.at(-1).content;
-  check(/Rename old_notes\.txt to notes\/notes\.txt: renamed/.test(tidy) && /Delete scratch\.py: deleted/.test(tidy) && /TERM-42/.test(tidy),
+  check(/Rename old_notes\.txt to notes\/notes\.txt: renamed/.test(tidy) && /a \.zip of 2 files .* bundle\.zip/.test(tidy) && /Delete scratch\.py: deleted/.test(tidy) && /TERM-42/.test(tidy),
     'the results went back to the model: renamed, deleted, and the command’s output');
 
   // ---- The Terminal (Ctrl+`): a shell in the project folder, its .venv active.

@@ -27,6 +27,8 @@ const LINES = {
   runs a Python file. For a notebook it runs its cells: all of them, or some with cells="2-5" (numbered from 1).`,
   download: `<tandem-download path="results.csv" as="results-final.csv"/>
   saves a copy of a project file on the developer's device (they choose where); as="…" names the copy (optional).`,
+  zip: `<tandem-zip paths="main.py data" as="project.zip"/>
+  saves several project files as one .zip on the developer's device: files and folders (a folder takes everything in it; "." is the whole project); as="…" names the .zip (optional).`,
   rename: `<tandem-rename path="old.py" to="new.py"/>
   renames or moves a project file (to="data/new.csv" moves it into a folder). Code that uses the old name isn't changed: change it with a file block.`,
   delete: `<tandem-delete path="scratch.py"/>
@@ -50,7 +52,7 @@ export function actionsPrompt(capabilities) {
   return [
     'Acting in Tandem: you can ask Tandem to do things by putting these tags on their own lines at the end of your answer. Tandem carries them out in order (asking the developer first if they chose that) and sends you the results in the next message, so you can continue:',
     '',
-    ...can.map((c) => LINES[c]),
+    ...can.flatMap((c) => (c === 'download' ? [LINES.download, LINES.zip] : [LINES[c]])),
     '',
     'Use these instead of telling the developer to type commands or click through menus. ' +
       (can.includes('install') ? 'Install only what is missing, and only into the project’s environment; installs come before a run. ' : '') +
@@ -89,7 +91,7 @@ export function safeTarget(path) {
   return parts.join('/');
 }
 
-const TAG = /<tandem-(install|run|download|rename|move|delete|open|panel)\b([^>]*?)\/?>(?:\s*<\/tandem-\1>)?|<tandem-terminal\b([^>]*?)(?:\/>|>([\s\S]*?)<\/tandem-terminal>)/g;
+const TAG = /<tandem-(install|run|download|zip|rename|move|delete|open|panel)\b([^>]*?)\/?>(?:\s*<\/tandem-\1>)?|<tandem-terminal\b([^>]*?)(?:\/>|>([\s\S]*?)<\/tandem-terminal>)/g;
 // Where tags don't count: code fences, file blocks and cell blocks (code that
 // mentions a tag is code).
 const QUOTED = /```[\s\S]*?(?:```|$)|<tandem-file\b[\s\S]*?<\/tandem-file>|<tandem-cell\b[\s\S]*?<\/tandem-cell>/g;
@@ -112,6 +114,7 @@ export function parseActions(text, { files = null, capabilities, created = [] } 
     install: 'install packages',
     run: 'run code',
     download: 'download files',
+    zip: 'download files',
     rename: 'rename or move files',
     delete: 'delete files',
     open: 'open files',
@@ -122,7 +125,7 @@ export function parseActions(text, { files = null, capabilities, created = [] } 
   for (const m of outside.matchAll(TAG)) {
     const kind = m[1] === 'move' ? 'rename' : m[1] || 'terminal';
     const a = attributes(m[1] ? m[2] : m[3]);
-    if (!can.has(kind)) {
+    if (!can.has(kind === 'zip' ? 'download' : kind)) {
       const note = `Tandem can’t ${NO[kind]} here${kind === 'terminal' ? ' (there is no terminal)' : ''}, so that was left out.`;
       if (!problems.includes(note)) problems.push(note);
       continue;
@@ -144,6 +147,22 @@ export function parseActions(text, { files = null, capabilities, created = [] } 
       if (command.length > MAX_COMMAND) problems.push('A terminal command longer than 2000 characters was left out.');
       else if (commands++) problems.push('Only the first terminal command was kept (one per answer).');
       else actions.push({ type: 'terminal', command });
+      continue;
+    }
+    if (kind === 'zip') {
+      const paths = [];
+      for (const raw of (a.paths || '').replace(/,/g, ' ').split(/\s+/).filter(Boolean)) {
+        const p = raw === '*' ? '.' : raw.replace(/^\.\//, '').replace(/\/+$/, '') || '.';
+        const there = p === '.' || !present || present.has(p) || [...present].some((f) => f.startsWith(`${p}/`));
+        if (!there) problems.push(`${p} isn’t a file or folder in this project, so it isn’t in the .zip.`);
+        else if (!paths.includes(p)) paths.push(p);
+      }
+      if (!paths.length) {
+        problems.push('The model asked for a .zip without any files in it.');
+        continue;
+      }
+      const name = safeTarget((a.as || '').split(/[\\/]/).pop());
+      actions.push({ type: 'zip', paths, ...(name ? { as: /\.zip$/i.test(name) ? name : `${name}.zip` } : {}) });
       continue;
     }
     if (kind === 'panel') {
@@ -204,6 +223,8 @@ export function actionLabel(a) {
       return `Run ${a.path}${a.cells ? ` (cells ${a.cells.join(', ')})` : ''}`;
     case 'download':
       return `Download ${a.path}${a.as && a.as !== a.path.split('/').pop() ? ` as ${a.as}` : ''}`;
+    case 'zip':
+      return `Download ${a.paths.map((p) => (p === '.' ? 'the whole project' : p)).join(', ')} as ${a.as || 'a .zip'}`;
     case 'rename':
       return `${a.path.split('/').pop() === a.to.split('/').pop() ? 'Move' : 'Rename'} ${a.path} to ${a.to}`;
     case 'delete':

@@ -488,3 +488,23 @@ def test_actions_stay_in_the_project_and_code_is_not_an_action(client, project, 
     Fake.reply = '<tandem-rename path="old.py" to="new.py"/>\n<tandem-run path="new.py"/>\n<tandem-delete path="main.py"/>\n<tandem-run path="main.py"/>'
     r = client.post("/api/ai/assist", json={"prompt": "x", "capabilities": ALL}).json()
     assert [a["type"] for a in r["actions"]] == ["rename", "run", "delete"]
+
+
+def test_a_zip_of_files_and_folders(client, project, fake):
+    use_openai(client, fake)
+    (project / "main.py").write_text("print(1)\n")
+    (project / "data").mkdir()
+    (project / "data" / "a.csv").write_text("a\n")
+    Fake.reply = 'Zipped.\n<tandem-zip paths="main.py data/ nope" as="../bundle"/>\n<tandem-zip paths="*"/>'
+    r = client.post("/api/ai/assist", json={"prompt": "zip it", "capabilities": ALL}).json()
+    assert r["actions"] == [{"type": "zip", "paths": ["main.py", "data"], "as": "bundle.zip"}, {"type": "zip", "paths": ["."]}]
+    assert "nope isn't a file or folder" in r["text"]
+    assert "<tandem-zip " in Fake.seen[-1][2]["messages"][0]["content"]
+    # A folder an earlier rename in the same answer makes.
+    (project / "old.txt").write_text("x\n")
+    Fake.reply = '<tandem-rename path="old.txt" to="notes/new.txt"/>\n<tandem-zip paths="notes" as="n.zip"/>'
+    r = client.post("/api/ai/assist", json={"prompt": "zip it", "capabilities": ALL}).json()
+    assert r["actions"][1] == {"type": "zip", "paths": ["notes"], "as": "n.zip"}
+    # Without the download ability, no .zip either.
+    r = client.post("/api/ai/assist", json={"prompt": "zip it", "capabilities": ["run"]}).json()
+    assert "actions" not in r and "download files" in r["text"]

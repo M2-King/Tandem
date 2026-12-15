@@ -8,6 +8,7 @@
 // the page the same command as ⌘+ / ⌘− (pinch: 'app').
 
 const fs = require('node:fs');
+const zlib = require('node:zlib');
 
 const HELPER = 'def greet(name):\n    """Say hello to someone."""\n    return f"Hello {name}"\n';
 const PAD = [
@@ -272,7 +273,7 @@ async function touchpadChecks(page, { check, mac, pinch = 'page', definitions = 
   // as the editor holds it (text) or as its bytes (an image).
   for (const [name, expected] of [['pad_helper.py', Buffer.from(FILES['pad_helper.py'])], [PNG_NAME, PNG]]) {
     await page.getByRole('treeitem', { name, exact: true }).click({ button: 'right' });
-    const item = page.locator('.file-actions-menu [role="menuitem"]', { hasText: 'Download' });
+    const item = page.locator('.file-actions-menu [role="menuitem"]', { hasText: 'Save a copy' });
     if (!(await ok(item.waitFor({ timeout: 5000 })))) {
       check(false, `a two-finger click on ${name} opens its menu`);
       continue;
@@ -281,6 +282,30 @@ async function touchpadChecks(page, { check, mac, pinch = 'page', definitions = 
     const saved = fs.readFileSync(await download.path());
     check(download.suggestedFilename() === name && saved.equals(expected), `Download from a file's menu saves ${name} (${saved.length} bytes)`);
   }
+
+  // Several files as one .zip: ⌘/Ctrl-click picks them, "Download .zip", a name.
+  await page.getByRole('treeitem', { name: 'pad_helper.py', exact: true }).click({ modifiers: [mod] });
+  await page.getByRole('treeitem', { name: PNG_NAME, exact: true }).click({ modifiers: [mod] });
+  const bar = page.locator('.file-picked-bar');
+  check(await ok(bar.waitFor({ timeout: 5000 })) && /2 selected/.test(await bar.innerText()), `${mac ? '⌘' : 'Ctrl'}-click picks two files in the Files list`);
+  await bar.getByRole('button', { name: /as \.zip/ }).click();
+  const zipDialog = page.locator('.dialog-zip');
+  await zipDialog.waitFor({ timeout: 5000 });
+  const go = zipDialog.getByRole('button', { name: /^Download \.zip/ });
+  check(/\(2 files\)/.test(await go.innerText()), 'the .zip dialog opens with those two ticked');
+  await page.waitForTimeout(400); // (it fades in)
+  await shot('zip');
+  await zipDialog.getByLabel('Name of the .zip').fill('pad-bundle');
+  const [zipped] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), go.click()]);
+  const inside = readZip(fs.readFileSync(await zipped.path()));
+  check(
+    zipped.suggestedFilename() === 'pad-bundle.zip' &&
+      Object.keys(inside).join(',') === `pad_helper.py,${PNG_NAME}` &&
+      inside['pad_helper.py'].equals(Buffer.from(FILES['pad_helper.py'])) &&
+      inside[PNG_NAME].equals(PNG),
+    `Download .zip: pad-bundle.zip with ${Object.keys(inside).join(' and ')}, byte for byte`
+  );
+  await page.getByRole('button', { name: 'Clear the selection' }).click();
 
   // Dragging a panel's edge resizes it.
   const resizer = page.locator('.resizer-vertical').first();
@@ -345,4 +370,22 @@ const asIpad = (context) =>
     window.addEventListener('pointerdown', (e) => e.pointerType !== 'touch' && window.__pointerDownDetail.push(e.detail), true);
   });
 
-module.exports = { FILES, PAD, PNG, PNG_NAME, touchpadChecks, IPAD_CONTEXT, asIpad };
+// A .zip's files (name → bytes), read with its central directory, as unzip does.
+function readZip(buf) {
+  const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const out = {};
+  let at = buf.readUInt32LE(end + 16);
+  for (let i = buf.readUInt16LE(end + 10); i > 0; i--) {
+    const method = buf.readUInt16LE(at + 10);
+    const size = buf.readUInt32LE(at + 20);
+    const nameLength = buf.readUInt16LE(at + 28);
+    const local = buf.readUInt32LE(at + 42);
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const body = buf.subarray(start, start + size);
+    out[buf.subarray(at + 46, at + 46 + nameLength).toString('utf8')] = method === 8 ? zlib.inflateRawSync(body) : Buffer.from(body);
+    at += 46 + nameLength;
+  }
+  return out;
+}
+
+module.exports = { FILES, PAD, PNG, PNG_NAME, touchpadChecks, IPAD_CONTEXT, asIpad, readZip };
