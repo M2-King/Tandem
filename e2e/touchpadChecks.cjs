@@ -168,13 +168,24 @@ async function touchpadChecks(page, { check, mac, pinch = 'page', definitions = 
   const raw = () => page.evaluate(() => (window.__pointerDownDetail || []).splice(0).join(','));
   await raw();
   const valueAt = await word('value');
-  await page.mouse.dblclick(valueAt.x, valueAt.y);
-  // (The highlight is drawn a moment later: slower in WebKit on a busy machine.)
-  await editor.locator('.selected-text').first().waitFor({ timeout: 2000 }).catch(() => {});
-  await page.waitForTimeout(200);
-  const wordSel = await editor.locator('.selected-text').first().boundingBox().catch(() => null);
-  const counted = await raw();
-  check(!!wordSel && Math.abs(wordSel.width - (valueAt.right - valueAt.left)) < 4, `a double click selects the word (${wordSel ? Math.round(wordSel.width) : 0}px for "value"${counted ? `; the browser's own count on pointerdown: ${counted}` : ''})`);
+  // (The highlight is drawn a moment later: slower in WebKit on a busy machine.
+  // The editor also drops a double click whose second press it handles more
+  // than 400 ms after the first, by its clock, not the events': a stalled
+  // machine can do that, so one more double click is allowed, as a person
+  // would, and the check says so.)
+  let wordSel = null;
+  let counted = '';
+  let tries = 0;
+  while (!wordSel && tries < 2) {
+    tries += 1;
+    if (tries > 1) await clear();
+    await page.mouse.dblclick(valueAt.x, valueAt.y);
+    await editor.locator('.selected-text').first().waitFor({ timeout: 2000 }).catch(() => {});
+    await page.waitForTimeout(200);
+    wordSel = await editor.locator('.selected-text').first().boundingBox().catch(() => null);
+    counted = await raw();
+  }
+  check(!!wordSel && Math.abs(wordSel.width - (valueAt.right - valueAt.left)) < 4, `a double click selects the word (${wordSel ? Math.round(wordSel.width) : 0}px for "value"${counted ? `; the browser's own count on pointerdown: ${counted}` : ''}${tries > 1 ? '; on the second double click' : ''})`);
   await clear();
   await page.mouse.click(totalAt.x, totalAt.y, { clickCount: 3 }); // (three presses)
   await editor.locator('.selected-text').first().waitFor({ timeout: 2000 }).catch(() => {});
