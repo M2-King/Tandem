@@ -85,6 +85,8 @@ struct TandemCommands: Commands {
                 .keyboardShortcut("n")
             Button("Open File…") { send("quick-open") }
                 .keyboardShortcut("p")
+            Button("Search in Files") { send("search") }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
             Button("Close Tab") { send("close-tab") }
                 .keyboardShortcut("w")
             Divider()

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { FileCode2, FileSpreadsheet, FileText, Folder, FolderOpen, ChevronRight, ChevronLeft, ChevronsDownUp, Layers, Plus, Upload, NotebookText, FileDatabase, FileBraces, FileImage, Users, MoreHorizontal, Pencil, Trash2, Download, FileArchive, X } from 'lucide-react';
+import { FileCode2, FileSpreadsheet, FileText, Folder, FolderOpen, ChevronRight, ChevronLeft, ChevronsDownUp, Layers, Plus, Upload, NotebookText, FileDatabase, FileBraces, FileImage, Users, MoreHorizontal, Pencil, Trash2, Download, FileArchive, X, Search } from 'lucide-react';
 import { MenuItem } from './Menu.jsx';
 import IconButton from './IconButton.jsx';
 import { typeOf } from '../lib/fileTypes.js';
@@ -222,7 +222,7 @@ function handleTreeKeys(e, setCollapsed) {
 // Files dragged in from outside (Finder, Explorer, the iPad Files app).
 const carriesFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
 
-export default function FileSidebar({ paths, activePath, onOpen, projectName, runCount, onNewFile, onAddFiles, presence = {}, projectNav, footerMeta, fileActions, addFilesLabel, onZip }) {
+export default function FileSidebar({ paths, activePath, onOpen, projectName, runCount, onNewFile, onAddFiles, presence = {}, projectNav, footerMeta, fileActions, addFilesLabel, onZip, onSearch }) {
   const [collapsed, setCollapsed] = useState({});
   const [dropping, setDropping] = useState(false);
   const picker = useRef(null);
@@ -288,11 +288,14 @@ export default function FileSidebar({ paths, activePath, onOpen, projectName, ru
             onClick={() => setCollapsed(Object.fromEntries(folders.map((f) => [f.name, anyOpen])))}
           />
         )}
+        {onSearch && (
+          <IconButton icon={Search} label="Search in files" className={`icon-btn-sm ${folders.length > 0 ? '' : 'push-right'}`} onClick={onSearch} />
+        )}
         {onZip && (
           <IconButton
             icon={FileArchive}
             label="Download as .zip…"
-            className={`icon-btn-sm ${folders.length > 0 ? '' : 'push-right'}`}
+            className={`icon-btn-sm ${folders.length > 0 || onSearch ? '' : 'push-right'}`}
             onClick={() => onZip(picked)}
           />
         )}

@@ -305,7 +305,10 @@ export default function CodeEditor({
     if (!mounted || !revealRequest || revealRequest.path !== path) return;
     const editor = editorRef.current;
     editor.revealLineInCenter(revealRequest.line);
-    editor.setPosition({ lineNumber: revealRequest.line, column: revealRequest.column || 1 });
+    const column = revealRequest.column || 1;
+    // (A search result: its match selected.)
+    if (revealRequest.length) editor.setSelection({ startLineNumber: revealRequest.line, startColumn: column, endLineNumber: revealRequest.line, endColumn: column + revealRequest.length });
+    else editor.setPosition({ lineNumber: revealRequest.line, column });
     editor.focus();
   }, [revealRequest, mounted, path]);
 

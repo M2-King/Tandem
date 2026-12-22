@@ -65,6 +65,8 @@ jobs:
         run: npm run -s test:touchpad
       - name: Downloading a file, and several as a .zip
         run: npm run -s test:download
+      - name: Search in files
+        run: npm run -s test:search
 
       - name: Browsers
         run: |

@@ -136,6 +136,11 @@ a copy as the editor holds it, or the file's bytes for images and databases. Sev
 **.zip**: ⌘/Ctrl-click or Shift-click files in the list and press **Zip**, or use the .zip button at the
 top of the Files list (tick files; a folder takes everything in it) or **Download as .zip…** in a file's menu.
 
+**Search** (the magnifier under Files on the left, or Ctrl+Shift+F / ⌘⇧F) finds files by name and the
+text in them, notebooks cell by cell, with *Match case*, *Whole word* and *Regular expression*. A
+result opens its file with the match selected (a notebook at that cell). Ctrl/⌘+P still opens a file
+by name. On iPad it is also in the app's menu (hold ⌘ to see it).
+
 ### Python in the editor
 
 As in VS Code with Pylance:

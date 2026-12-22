@@ -1,4 +1,4 @@
-import { Files, ChartColumn, History, Users } from 'lucide-react';
+import { Files, ChartColumn, History, Users, Search } from 'lucide-react';
 
 // Slim navigation rail on the left edge of the shell. Files toggles the
 // explorer; Charts and Runs open the results area on that view (or close it
@@ -20,7 +20,7 @@ function RailButton({ icon: Icon, label, pressed, onClick, badge }) {
   );
 }
 
-export default function NavRail({ filesOpen, onToggleFiles, resultsOpen, resultsTab, onResultsView, newCharts, shared, home = false }) {
+export default function NavRail({ filesOpen, onToggleFiles, searchOpen = false, onSearch, resultsOpen, resultsTab, onResultsView, newCharts, shared, home = false }) {
   const showing = (tab) => resultsOpen && resultsTab === tab;
   return (
     <nav className="rail" aria-label="Views">
@@ -39,6 +39,7 @@ export default function NavRail({ filesOpen, onToggleFiles, resultsOpen, results
           pressed={filesOpen}
           onClick={onToggleFiles}
         />
+        {onSearch && <RailButton icon={Search} label={searchOpen ? 'Hide search' : 'Search in files'} pressed={searchOpen} onClick={onSearch} />}
         <span className="rail-sep" aria-hidden="true" />
         <RailButton
           icon={ChartColumn}

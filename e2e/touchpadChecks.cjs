@@ -283,6 +283,45 @@ async function touchpadChecks(page, { check, mac, pinch = 'page', definitions = 
     check(download.suggestedFilename() === name && saved.equals(expected), `Download from a file's menu saves ${name} (${saved.length} bytes)`);
   }
 
+  // Search in the files: the rail's Search, a phrase, a result opens its file
+  // with the match selected; in a notebook, at its cell. Then the shortcut.
+  await page.locator('.rail').getByRole('button', { name: 'Search in files' }).click();
+  const searchBox = page.getByRole('searchbox', { name: 'Search in files' });
+  check(await ok(searchBox.waitFor({ timeout: 5000 })) && (await searchBox.evaluate((el) => el === document.activeElement)), 'the rail’s Search opens the search box, ready to type in');
+  await searchBox.fill('Say hello');
+  const helloHit = page.locator('.search-hit', { hasText: 'Say hello' }).first();
+  await helloHit.waitFor({ timeout: 5000 });
+  const summary = await page.locator('.search-summary').innerText();
+  await shot('search');
+  await helloHit.click();
+  await page.locator('.tab.is-active', { hasText: 'pad_helper.py' }).waitFor({ timeout: 10000 });
+  // (The match is selected: the editor draws a selection on line 2.)
+  const selectedOn = await page
+    .locator('.monaco-editor .selected-text')
+    .first()
+    .waitFor({ timeout: 5000 })
+    .then(() => page.evaluate(() => {
+      // (Monaco draws spaces as no-break spaces.)
+      const line = [...document.querySelectorAll('.monaco-editor .view-line')].find((l) => /Say hello/.test(l.textContent.replace(/\u00a0/g, ' ')));
+      const top = line?.getBoundingClientRect().top;
+      return top != null && [...document.querySelectorAll('.monaco-editor .selected-text')].some((n) => Math.abs(n.getBoundingClientRect().top - top) < 4);
+    }), () => false);
+  check(/1 result in 1 file/.test(summary) && selectedOn, `a search result opens its file with the match selected (“${summary}”)`);
+  await page.keyboard.press(`${mod}+Shift+KeyF`);
+  await searchBox.waitFor({ timeout: 5000 });
+  await searchBox.fill('math.sqrt(10)');
+  const cellHit = page.locator('.search-hit', { hasText: 'math.sqrt(10)' }).first();
+  await cellHit.waitFor({ timeout: 5000 });
+  const cellLabel = await cellHit.locator('.search-line').innerText();
+  await cellHit.click();
+  check(
+    cellLabel === '[12] 3' && (await ok(page.locator('.nb-cell.is-selected[data-cell="12"]').waitFor({ timeout: 10000 }))),
+    `${mac ? '⌘⇧F' : 'Ctrl+Shift+F'} searches again; a notebook's match opens it at that cell (cell 12, line 3)`
+  );
+  await page.locator('.rail').getByRole('button', { name: 'Show files' }).click();
+  check(await ok(page.getByRole('treeitem', { name: 'pad.py', exact: true }).waitFor({ timeout: 5000 })), 'the rail’s Files brings the file list back');
+  await page.getByRole('treeitem', { name: 'pad.py', exact: true }).click();
+
   // Several files as one .zip: ⌘/Ctrl-click picks them, "Download .zip", a name.
   await page.getByRole('treeitem', { name: 'pad_helper.py', exact: true }).click({ modifiers: [mod] });
   await page.getByRole('treeitem', { name: PNG_NAME, exact: true }).click({ modifiers: [mod] });

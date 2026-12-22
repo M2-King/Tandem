@@ -78,6 +78,7 @@ import { installPinchZoom } from './lib/pinchZoom.js';
 import { fileBlob, fileName, saveBlob } from './lib/download.js';
 import { filesIn, makeZip, zipName } from './lib/zip.js';
 import ZipDialog from './components/ZipDialog.jsx';
+import SearchPanel from './components/SearchPanel.jsx';
 
 const DATA_FILE = 'data/housing.csv';
 
@@ -476,6 +477,43 @@ export default function App() {
   const openFile = (path) => {
     ws.openFile(path);
     if (compact) setSidebarOverlay(false);
+  };
+
+  /* ---------- search in files (the sidebar shows it in place of the files) ---------- */
+  const [sidebarView, setSidebarView] = useState('files'); // 'files' | 'search'
+  const [search, setSearch] = useState({ query: '', matchCase: false, wholeWord: false, regex: false });
+  const [searchTick, setSearchTick] = useState(0); // focuses the search box
+  const showSidebar = () => (compact ? setSidebarOverlay(true) : update({ sidebarOpen: true }));
+  const openSearch = () => {
+    setSidebarView('search');
+    showSidebar();
+    setSearchTick((t) => t + 1);
+  };
+  const toggleSearch = () => (sidebarVisible && sidebarView === 'search' ? toggleFiles() : openSearch());
+  const filesButton = () => {
+    if (sidebarVisible && sidebarView !== 'files') return setSidebarView('files');
+    setSidebarView('files');
+    return toggleFiles();
+  };
+  // A result: its file, at the match (selected); a notebook at its cell.
+  const openMatch = (path, m) => {
+    openFile(path);
+    setReviewingId(null);
+    if (!m.cell) {
+      setRevealRequest({ path, line: m.line, column: m.column + 1, length: m.length, key: Date.now() });
+      return;
+    }
+    setTimeout(() => {
+      if (typeof ws.files[path] !== 'string') return;
+      const session = notebookSession(notebookKey(path), {
+        text: ws.files[path],
+        backend: inCowork ? coworkBackend : backend,
+        save: (text) => ws.setFile(path, text),
+      });
+      const cell = session.nb?.cells?.[m.cell - 1];
+      if (cell) session.select(cell.id);
+      document.querySelector(`.nb-cell[data-cell="${m.cell}"]`)?.scrollIntoView({ block: 'center' });
+    }, 80);
   };
 
   /* ---------- AI requests and proposals ---------- */
@@ -1169,6 +1207,8 @@ export default function App() {
         return undefined;
       case 'quick-open':
         return ws.fileOrder.length ? setQuickOpen(true) : undefined;
+      case 'search':
+        return openSearch();
       case 'font-bigger':
         return changeFontSize(1);
       case 'font-smaller':
@@ -1202,7 +1242,8 @@ export default function App() {
     return () => window.removeEventListener('tandem:download', onDownload);
   }, [notify]);
   // The same keys from the page, for the desktop app and a keyboard on the
-  // iPad: Ctrl/⌘+P opens a file by name, Ctrl+Tab and Ctrl+Shift+Tab go to
+  // iPad: Ctrl/⌘+P opens a file by name, Ctrl/⌘+Shift+F searches in the
+  // files, Ctrl+Tab and Ctrl+Shift+Tab go to
   // the next and previous tab, and Ctrl/⌘+1–9 to a tab by its place.
   useEffect(() => {
     const onKey = (e) => {
@@ -1212,6 +1253,7 @@ export default function App() {
       // (Ctrl+P in the Terminal stays the shell's: the previous command.)
       const inShell = e.ctrlKey && !e.metaKey && document.activeElement?.closest?.('.terminal-host');
       if (mod && !e.shiftKey && e.key.toLowerCase() === 'p' && !inShell) command = 'quick-open';
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'f') command = 'search';
       else if (e.ctrlKey && !e.metaKey && e.key === 'Tab') command = e.shiftKey ? 'previous-tab' : 'next-tab';
       else if (mod && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) command = `tab-${e.code.slice(5)}`;
       if (!command) return;
@@ -1662,8 +1704,10 @@ export default function App() {
       <div className={`workspace ${entering ? 'cw-enter' : ''}`}>
         <NavRail
           shared={REMOTE ? null : { active: false, onOpen: () => cowork.go('home'), badge: cowork.invitations.length > 0 }}
-          filesOpen={sidebarVisible}
-          onToggleFiles={toggleFiles}
+          filesOpen={sidebarVisible && sidebarView === 'files'}
+          onToggleFiles={filesButton}
+          searchOpen={sidebarVisible && sidebarView === 'search'}
+          onSearch={toggleSearch}
           resultsOpen={resultsOpen}
           resultsTab={resultsTab}
           newCharts={newCharts}
@@ -1692,6 +1736,18 @@ export default function App() {
               }}
             />
           )}
+          {sidebarView === 'search' ? (
+            <SearchPanel
+              files={ws.files}
+              paths={ws.fileOrder}
+              search={search}
+              onSearch={(patch) => setSearch((q) => ({ ...q, ...patch }))}
+              onOpenMatch={openMatch}
+              onOpenFile={openFile}
+              onClose={() => setSidebarView('files')}
+              focusTick={searchTick}
+            />
+          ) : (
           <FileSidebar
             paths={ws.fileOrder}
             activePath={ws.activePath}
@@ -1703,10 +1759,12 @@ export default function App() {
             addFilesLabel={inCowork ? 'Upload files…' : null}
             fileActions={fileActions}
             onZip={(picked) => setZipChoice(picked)}
+            onSearch={compact ? openSearch : null}
             presence={filePresence}
             projectNav={{ label: 'Shared projects', back: inCowork, onClick: () => cowork.go('home') }}
             footerMeta={inCowork ? `${cowork.project.members.length} people` : null}
           />
+          )}
           </div>
         </aside>
         {!compact && sidebarVisible && (
