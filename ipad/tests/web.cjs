@@ -374,8 +374,11 @@ function fakeAnthropic() {
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+p');
   await page.locator('.quick-open input').waitFor({ timeout: 5000 });
+  // (Typing goes to the box once it has the focus; a moment earlier, to the notebook.)
+  await page.waitForFunction(() => document.activeElement?.matches?.('.quick-open input'), null, { timeout: 5000 });
   await page.keyboard.type('typ');
-  check((await page.locator('.quick-open [role="option"]').first().innerText()).startsWith('typo.py'), 'Ctrl/⌘+P: typing part of a name finds the file');
+  const firstFound = await page.locator('.quick-open [role="option"]').first().innerText();
+  check(firstFound.startsWith('typo.py'), `Ctrl/⌘+P: typing part of a name finds the file (${firstFound.split('\n')[0]})`);
   await page.keyboard.press('Enter');
   const activeTab = () => page.locator('.tab-label[aria-selected="true"]').innerText();
   await page.waitForFunction(() => document.querySelector('.tab-label[aria-selected="true"]')?.textContent.includes('typo.py'));
