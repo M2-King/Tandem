@@ -36,10 +36,11 @@ const check = (ok, msg) => {
   unfinished = () =>
     [...pending].map(([r, t]) => `${r.method()} ${r.url()} (${Math.round((Date.now() - t) / 1000)} s)`).join('\n  ') || 'none';
   // The app connects at launch; the page then shows the server.
+  // (Just after a launch the app's own server may not be listening yet: try again.)
   for (let i = 0; i < 60; i++) {
-    await page.goto(url, { waitUntil: 'domcontentloaded' });
-    if (await page.locator('.remote-chip').count()) break;
-    await page.waitForTimeout(5000);
+    const opened = await page.goto(url, { waitUntil: 'domcontentloaded' }).then(() => true, (e) => (/Could not connect|ECONNREFUSED/i.test(e.message) ? false : Promise.reject(e)));
+    if (opened && (await page.locator('.remote-chip').count())) break;
+    await page.waitForTimeout(opened ? 5000 : 1000);
   }
   await page.locator('.remote-chip').waitFor({ timeout: 10000 });
   check(true, `the page shows the server: ${(await page.locator('.remote-chip-text').innerText()).trim()}`);
